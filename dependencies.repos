@@ -1,4 +1,8 @@
 repositories:
+  src/external/realsense-ros:
+    type: git
+    url: https://github.com/realsenseai/realsense-ros.git
+    version: 9a11121700cb4780e273e34141f6402fe184321d
   src/external/px4_msgs:
     type: git
     url: https://github.com/PX4/px4_msgs.git

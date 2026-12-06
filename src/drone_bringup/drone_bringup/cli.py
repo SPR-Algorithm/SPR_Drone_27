@@ -15,7 +15,6 @@ import yaml
 from .config import default_rig, load_rig, camera_parameters, capture_parameters, imu_provenance
 from .ownership import DeviceLock, verify_usb_camera, verify_serial_free
 from .preflight import SensorProbe
-from .mavlink_contract import PROFILE as MAVLINK_PROFILE, mavlink_parameters, profile_annotations
 from spr_diagnostics.run import Run, atomic_yaml, git_baseline, require_space, sha256
 
 
@@ -84,6 +83,25 @@ def parameter_file(run, name, parameters):
     return str(destination)
 
 
+def recording_plan(rig, include_camera, include_imu, bridge_parameters=None):
+    """Record DDS inputs alongside the adapted IMU using the bridge's topics."""
+    camera_topics = ([rig["camera"][key] for key in
+                      ("left_image_topic", "right_image_topic",
+                       "left_info_topic", "right_info_topic")] if include_camera else [])
+    imu_topics = []
+    if include_imu:
+        imu_topics = [rig["imu"]["topic"], "/spr/diagnostics"]
+        if bridge_parameters is None:
+            raise ValueError("DDS recording requires the selected bridge input configuration")
+        imu_topics.extend(bridge_parameters[key] for key in ("sensor_topic", "timesync_topic"))
+    topics = list(dict.fromkeys(camera_topics + imu_topics))
+    qos = {topic: {"reliability": "best_effort" if topic in imu_topics else "reliable",
+                   "history": "keep_last", "depth": 5 if topic == "/spr/diagnostics" or
+                   topic in camera_topics else 100,
+                   "durability": "volatile"} for topic in topics}
+    return topics, qos
+
+
 def bag_evidence(path, topics):
     metadata_file = path / "metadata.yaml"
     if not metadata_file.exists():
@@ -119,12 +137,12 @@ def bag_evidence(path, topics):
 def record(args):
     rig = load_rig(args.rig or default_rig(args.profile))
     if rig.get("calibration_profile", "dds_runtime") != args.profile:
-        raise ValueError("--profile disagrees with the selected rig; DDS and MAVLink cannot be mixed")
+        raise ValueError("--profile disagrees with the selected DDS rig")
     if args.show_ui:
         rig["capture"]["show_ui"] = True
     baseline = git_baseline(args.repository)
     run = Run(args.runs, args.mode, rig, baseline)
-    run.manifest.update(profile_annotations(args.profile), synthetic=False)
+    run.manifest.update(calibration_profile="dds_runtime", synthetic=False)
     print(f"run_dir={run.path}", flush=True)
     supervisor = Supervisor(run)
     locks = []
@@ -134,9 +152,9 @@ def record(args):
     failure = None
     quality_errors = []
     evidence = {}
+    bridge_parameters = None
     camera = args.mode not in ("allan", "imu")
     imu = args.mode in ("joint", "allan", "imu")
-    mavlink = args.profile == MAVLINK_PROFILE
     capture_boards = args.mode == "stereo" or (args.mode == "joint" and args.save_board_images)
     env = dict(os.environ, ROS_LOG_DIR=str(run.path / "ros"),
                OMP_NUM_THREADS="2", OPENBLAS_NUM_THREADS="1", OPENCV_FOR_THREADS_NUM="2")
@@ -159,18 +177,7 @@ def record(args):
             supervisor.start("camera", ["ros2", "run", "realsense2_camera",
                 "realsense2_camera_node", "--ros-args", "-r", "__ns:=/",
                 "-r", "__node:=camera", "--params-file", camera_yaml], env)
-        if imu and mavlink:
-            # The serial owner is this child, not the supervisor. Holding its
-            # DeviceLock in both processes would prevent opening the endpoint.
-            verify_serial_free(rig["mavlink"]["serial_port"])
-            params = parameter_file(run, "mavlink_imu", mavlink_parameters(rig, run.path / "mavlink"))
-            dependencies = os.environ.get("SPR_MAVLINK_PYTHONPATH", "")
-            child_env = dict(env)
-            if dependencies:
-                child_env["PYTHONPATH"] = dependencies + os.pathsep + env.get("PYTHONPATH", "")
-            supervisor.start("mavlink_imu", ["/usr/bin/python3", "-m", "drone_bringup.mavlink_imu",
-                "--ros-args", "--params-file", params], child_env)
-        elif imu:
+        if imu:
             locks.append(DeviceLock("serial:" + str(Path(rig["agent"]["serial_port"]).resolve())).acquire())
             verify_serial_free(rig["agent"]["serial_port"])
             agent = shutil.which(os.path.expanduser(rig["agent"]["executable"]))
@@ -180,6 +187,7 @@ def record(args):
                                       "-b", str(rig["agent"]["baudrate"])], env)
             from ament_index_python.packages import get_package_share_directory
             bridge_config = str(Path(get_package_share_directory("px4_bridge")) / "config/px4.yaml")
+            bridge_parameters = yaml.safe_load(Path(bridge_config).read_text())["px4_bridge"]["ros__parameters"]
             bridge_overrides = parameter_file(run, "bridge", {
                 "imu_frame_id": rig["imu"]["frame_id"], "imu_topic": rig["imu"]["topic"],
                 "min_rate_hz": rig["imu"]["min_rate_hz"], "max_gap_s": rig["imu"]["max_gap_s"],
@@ -189,8 +197,7 @@ def record(args):
         import rclpy
         rclpy.init()
         ros_started = True
-        probe = SensorProbe(rig, camera, imu,
-                            allan_sampling=mavlink and args.mode == "allan")
+        probe = SensorProbe(rig, camera, imu, allan_sampling=args.mode == "allan")
         beginning = time.monotonic()
         deadline = beginning + rig["record"]["startup_timeout_s"]
         last_error = "no data"
@@ -210,24 +217,14 @@ def record(args):
         if camera:
             snapshot = probe.camera_configuration()
             run.manifest["camera"]["observed_snapshot"] = snapshot
-        if imu and mavlink:
-            # Parameter-service RPCs can consume several seconds. Only a fresh
-            # subsequent diagnostic can bind a valid affine fit to acquisition.
-            evidence["preflight"] = probe.fresh_imu_summary()
         if imu:
+            # Parameter-service RPCs can consume several seconds. Only a fresh
+            # subsequent diagnostic can bind current DDS synchronization to acquisition.
+            evidence["preflight"] = probe.fresh_imu_summary()
             sync = evidence["preflight"]["imu_sync"]
             run.manifest["imu"] = imu_provenance(rig, baseline, sync)
         run.write()
-        topics = []
-        if camera:
-            topics.extend(rig["camera"][k] for k in ("left_image_topic", "right_image_topic",
-                                                      "left_info_topic", "right_info_topic"))
-        if imu:
-            topics.extend([rig["imu"]["topic"], "/spr/diagnostics"])
-        qos = {topic: {"reliability": "best_effort" if topic == rig["imu"]["topic"] or
-                       topic == "/spr/diagnostics" else "reliable",
-                       "history": "keep_last", "depth": 100 if topic == rig["imu"]["topic"] else 5,
-                       "durability": "volatile"} for topic in topics}
+        topics, qos = recording_plan(rig, camera, imu, bridge_parameters)
         qos_path = run.path / "recorder_qos.yaml"
         atomic_yaml(qos_path, qos)
         supervisor.start("recorder", ["ros2", "bag", "record", "--storage", rig["record"]["storage_id"],
@@ -244,7 +241,7 @@ def record(args):
         elif args.mode == "joint":
             print("Joint recording: keep the board fixed; move the rigid camera/FC assembly to excite all axes.", flush=True)
         elif args.mode == "imu":
-            print("MAVLink IMU bench test: recording measured rates and clock synchronization; this is not an Allan dataset.", flush=True)
+            print("DDS IMU bench test: recording measured rates and clock synchronization; this is not an Allan dataset.", flush=True)
         else:
             print("Live capture running; move the board through distances, angles and image corners.", flush=True)
         beginning = last_tick = time.monotonic()
@@ -281,7 +278,7 @@ def record(args):
             except Exception as error:
                 failure = str(error)
                 run.event("camera_provenance_failed", "ERROR", error=failure)
-        if failure is None and imu and mavlink and probe:
+        if failure is None and imu and probe:
             try:
                 evidence["final_preflight"] = probe.fresh_imu_summary()
                 run.manifest["imu"]["final_timesync_snapshot"] = evidence["final_preflight"]["imu_sync"]
@@ -328,10 +325,10 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command", required=True)
     check = sub.add_parser("check-rig", help="validate rig schema without hardware")
     check.add_argument("--rig", type=Path)
-    check.add_argument("--profile", choices=(MAVLINK_PROFILE, "dds_runtime"), default=MAVLINK_PROFILE)
+    check.add_argument("--profile", choices=("dds_runtime",), default="dds_runtime")
     capture = sub.add_parser("record", help="start unique device processes and record real sensor data")
     capture.add_argument("--mode", choices=("camera", "stereo", "joint", "allan", "imu"), required=True)
-    capture.add_argument("--profile", choices=(MAVLINK_PROFILE, "dds_runtime"), default=MAVLINK_PROFILE)
+    capture.add_argument("--profile", choices=("dds_runtime",), default="dds_runtime")
     capture.add_argument("--rig", type=Path)
     capture.add_argument("--repository", type=Path, default=Path.cwd())
     capture.add_argument("--runs", type=Path, default=Path.cwd() / "runs")
@@ -350,8 +347,8 @@ def main(argv=None):
         return 0
     if not (args.duration > 0 and args.duration < 86400):
         parser.error("--duration must be between zero and 86400 seconds")
-    if args.mode == "imu" and (args.profile != MAVLINK_PROFILE or args.duration < 10):
-        parser.error("--mode imu requires --profile mavlink_calibration and --duration >=10")
+    if args.mode == "imu" and args.duration < 10:
+        parser.error("--mode imu requires --duration >=10")
     return record(args)
 
 

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 #include <vector>
 
 namespace spr_calib {
@@ -19,6 +20,9 @@ struct BoardConfig {
 
 inline std::vector<cv::Point3f> makeObjectPoints(int cols, int rows,
                                                  double square_m) {
+  if (cols < 2 || rows < 2 || !std::isfinite(square_m) || square_m <= 0.0) {
+    throw std::invalid_argument("board requires at least 2x2 inner corners and positive square_m");
+  }
   std::vector<cv::Point3f> points;
   points.reserve(static_cast<size_t>(cols) * static_cast<size_t>(rows));
   for (int r = 0; r < rows; ++r) {
@@ -40,6 +44,9 @@ inline bool detectCorners(const cv::Mat& gray, int cols, int rows,
                           std::vector<cv::Point2f>& corners,
                           int flags = kDetectFlagsExhaustive) {
   corners.clear();
+  if (gray.empty() || gray.type() != CV_8UC1 || cols < 2 || rows < 2) {
+    return false;
+  }
   if (!cv::findChessboardCornersSB(gray, cv::Size(cols, rows), corners, flags)) {
     // Real D435i IR frames can contain all corners while the sector-based
     // detector fails under low contrast. Refine the classic detector on the

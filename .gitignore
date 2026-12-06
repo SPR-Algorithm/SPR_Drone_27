@@ -9,9 +9,4 @@ __pycache__/
 /.venv*/
 /src/external/
 /log/
-calibration/build/
-calibration/install/
-calibration/log/
-calibration/data/
-calibration/.cache/
 

@@ -1,120 +1,188 @@
 # calibration
 
-Owner: SilverWolf（框架 / VIO）。ROS 2 Humble/Jazzy 的 D435i 双目采集、相机内参求解与飞控 IMU 联合标定工具。硬件只由 `drone_bringup` 启动；本包订阅数据或离线读取 bag，不打开相机、飞控串口。
+本包提供双目棋盘采集、相机标定，以及刚性相机—PX4 IMU 联合标定。下面先完成 **启动 D435i → 保存双目图像 → 求解相机参数 → 检查结果**。这一流程只需要相机和棋盘，不需要启动飞控或 DDS Agent。
 
-当前实现与 `Project.md` v0.5 需求有以下差异：双目标定沿用已有 RMS、覆盖率和数量检查；联合标定仍调用 Docker 中的 Kalibr，尚未实现项目要求的 ROS 2 原生联合求解；MAVLink 140 Hz、DDS 200 Hz、Allan 前置要求及工程先验发布规则属于历史流程。以下说明记录现有工具的实际行为，这些历史数值门槛不作为新版 A0 需求的验收标准。新版需求采用 DDS 主链路、优先记录厂商噪声来源，并由开发者组织功能验收；后续实现应按新需求推进，不能将当前历史流程视为新需求已完成。
+相机驱动由 `drone_bringup` 启动；`calibration/capture` 只订阅图像与 CameraInfo。联合标定另需相机和飞控刚性连接、同步的图像与 IMU 运动数据，见文末。
 
-DDS 离线血缘检查采用采集诊断中记录的 `sync_budget_us` 运行策略；历史记录缺少该字段时沿用 1000 µs，MAVLink 历史检查保持不变。
-
-## 输入与棋盘格
-
-- 左右 IR 图像：`/camera/infra1/image_rect_raw`、`/camera/infra2/image_rect_raw`，`sensor_msgs/msg/Image`，SensorDataQoS（best effort、volatile）。
-- 相机信息：对应 `infra1/camera_info`、`infra2/camera_info`，同样使用 SensorDataQoS；记录实际 optical frame，不改变坐标系。
-- 当前联合标定显式选择 `mavlink_calibration`：USB MAVLink `HIGHRES_IMU` → `/spr/calibration/imu`、`imu_link`；`TIMESYNC` 将飞控时间映射到主机。DDS/`px4_bridge` 冻结；离线 CLI 默认仍为 `dds_runtime`，必须显式传入 MAVLink profile。旧 MAVROS 或 RealSense 内置 IMU 不会被追认为本路径测量。
-- 棋盘格为 **8×11 内角点，9×12 方格，边长 0.025 m**。物理方格边长必须实测；程序无法从图像推断真实毫米尺寸。检测支持棋盘旋转；SB 检测失败时使用经典棋盘检测与亚像素细化，始终要求完整 88 个角点。
-
-三类采集的运动方式不同：
-
-| 采集用途 | 标定板 | 相机与飞控组件 |
-| --- | --- | --- |
-| 双目相机内参 | 可移动，改变距离、倾角和画面位置 | 相机可固定；也可固定板并移动相机 |
-| 相机–飞控 IMU 联合标定及留出 | 固定不动 | 相机与飞控刚性固定，整体做三轴旋转和平移 |
-| IMU Allan 噪声（可选测量或未来 DDS 路径；当前 MAVLink 不要求） | 不需要 | 预热后整个组件保持静止 ≥1 小时 |
-
-联合标定可以手持飞机本体移动，无需起飞；只移动标定板不能激励飞控 IMU。
-
-## 构建
+## 1. 构建并准备参数
 
 在仓库根目录执行：
 
 ```bash
+cd /home/firfly/RM/SPR_Drone_27
 source /opt/ros/jazzy/setup.bash
-bash build_workspace.sh --packages-up-to calibration
+bash build_workspace.sh --packages-up-to drone_bringup
 source install/setup.bash
 ```
 
-C++17，依赖 OpenCV、yaml-cpp、rclcpp、sensor_msgs、message_filters。Python 离线工具的依赖见 `requirements-tools.txt`；Humble 使用相应 ROS setup 文件。
+这会构建 bringup、calibration 及其依赖，包括仓库固定版本的官方 `realsense2_camera`。外部源码和 SDK 的准备方法见[环境说明](../../docs/environment.md#realsense-ros-2-驱动)。后续每个新终端都先切到仓库根目录并加载两个 `setup.bash`。
 
-## 真实数据采集
+先检查 [D435i 配置](../drone_bringup/config/rig/d435i.yaml)：
 
-先通过 `drone_bringup` 启动既定 rig 与原始 rosbag2 录制，再启动采集订阅器：
+| 配置项 | 当前值与含义 |
+| --- | --- |
+| `camera.serial_no` | RealSense SDK 使用的设备序列号，换相机时必须修改 |
+| `camera.profile` | `848x480x30`，左右 IR 的宽、高和帧率 |
+| `camera.stream_mode` | `rectified`，使用驱动输出的已矫正 IR 图像 |
+| `camera.exposure`、`camera.gain` | `16000`、`32`，固定曝光和增益；自动曝光关闭 |
+| `board.cols`、`board.rows` | `8`、`11`，棋盘**内角点**数，对应 9×12 方格 |
+| `board.square_m` | `0.025`，实际方格边长，单位米，必须按实物测量 |
+| `capture.min_pairs` | `30`，有效图像对的最低数量，不是自动结束条件 |
+
+一键入口复用这份配置，开启左右 IR，关闭深度、RGB、内置 IMU、IR 投影仪和驱动 TF。默认读取安装目录内的配置；开发时可通过 `rig_file` 显式传入源码配置路径，确保使用所编辑的 YAML。
+
+## 2. 一键启动相机和 capture
+
+连接相机后运行：
 
 ```bash
-ros2 launch calibration calib_capture.launch.py \
-  output_dir:=runs/session_001/images show_ui:=true
+ros2 launch drone_bringup calib_capture.launch.py \
+  output_dir:=runs/stereo_001/images show_ui:=true
 ```
 
-正式采集必须固定曝光/增益、关闭 IR 投影仪和内置 IMU，并保持分辨率与运行时一致。PNG、`index.csv`、`meta.yaml` 是派生数据，原始 bag 必须保留。
+该命令同时启动官方相机节点和 `calibration/capture`。启动前确认没有其他程序占用同一相机，也不要同时运行 `spr record`。任一由该 launch 启动的节点退出时，整个组合会关闭；按 **Q** 结束采集也会停止该次启动的相机。
 
-节点参数包含 `left_image_topic`、`right_image_topic`、`left_info_topic`、`right_info_topic`、`board_cols=8`、`board_rows=11`、`square_size=0.025`。bringup 可将 rig 转成参数字典传入。`expected_width/expected_height` 可限制分辨率；`expected_encoding=mono8`；`max_stereo_delta_sec=0.001` 限制双目时间差，索引记录左右时间戳及差值。
+常用 launch 参数：
 
-`show_ui=false` 可无界面运行；`opencv_threads=2` 限制 CPU 占用，每秒打印检测状态、模糊度、边距、数量与覆盖率。`input_timeout_sec=10.0` 后没有同步双目输入会报错退出。空会话、少于 `min_pairs=30` 或左图覆盖不足 80% 时退出码为 1。采集不会在第 30 对自动结束；移动棋盘覆盖视野、改变距离和倾角，完成后 Ctrl+C。GUI 支持空格保存、退格删除、R 重置方向锁、Q 退出。手动保存也会重新检测当前图像并检查完整角点、模糊度和边距，只允许绕过姿态多样性与保存间隔；超过 1 秒的旧快照不能手动保存。
+| 参数 | 默认值与用途 |
+| --- | --- |
+| `rig_file` | 安装目录的 `config/rig/d435i.yaml`，选择设备和棋盘配置 |
+| `output_dir` | `runs/stereo/images`，保存各次采集会话的父目录 |
+| `show_ui` | `true`，显示双目预览和覆盖情况；无桌面环境时设 `false` |
+| `start_camera` | `true`，设为 `false` 时连接已经启动的相机话题 |
+| `start_capture` | `true`，设为 `false` 时仅启动相机 |
+| `input_timeout_sec` | 留空时使用 rig 的 `record.startup_timeout_s`，当前为 `25.0` 秒；无同步双目输入时退出 |
 
-## 相机求解与质量门槛
+例如直接使用修改后的源码配置，无需重新安装 YAML：
+
+```bash
+ros2 launch drone_bringup calib_capture.launch.py \
+  rig_file:="$PWD/src/drone_bringup/config/rig/d435i.yaml" \
+  output_dir:=runs/stereo_001/images show_ui:=true
+```
+
+## 3. 采集棋盘图像
+
+相机可以固定，手持棋盘缓慢改变位置、距离和倾角。让完整棋盘分别覆盖画面中心、四边和四角，并提供不同方向的倾斜；靠近图像边缘时仍需留出边距。避免只在同一距离正对相机，也避免移动过程中的模糊和过曝。
+
+默认开启自动保存。左右图像都检测到完整角点，且通过清晰度、边距、时间差和视角差异检查后，日志会显示 `saved ... accepted=N`。默认左右时间差上限为 1 ms，保存间隔至少 0.5 秒；自动保存的视角差异条件来自 rig 的 `capture` 配置。达到 30 对后仍会继续采集，应检查位置和倾角是否足够丰富后再结束。
+
+预览窗口需要获得键盘焦点：
+
+| 按键 | 操作 |
+| --- | --- |
+| 空格 | 手动保存当前图像对，仅绕过视角差异和保存间隔检查 |
+| Backspace | 删除最后保存的一对 |
+| R | 重置棋盘方向锁 |
+| Q | 结束采集 |
+
+手动保存仍要求完整角点、清晰度、边距、CameraInfo 和时间戳有效，不能保存超过 1 秒的旧快照。无界面时使用 `show_ui:=false`，结束时按 `Ctrl+C`。空会话、输入错误或不足 `min_pairs` 会返回失败，不能作为完成的标定数据。
+
+程序在 `output_dir` 下自动创建唯一的时间戳会话目录，启动日志会打印其绝对路径：
+
+```text
+runs/stereo_001/images/
+└── YYYYMMDD_HHMMSS/
+    ├── left/           # 左图 PNG
+    ├── right/          # 右图 PNG，同名文件组成一对
+    ├── index.csv       # 图像索引、左右时间戳及质量信息
+    └── meta.yaml       # 棋盘、尺寸、话题、frame 和实际 CameraInfo
+```
+
+保留整个会话目录。后续 `--session` 应指向包含 `index.csv` 和 `meta.yaml` 的时间戳目录，不能只指向 `images`、`left` 或 `right`。本入口保存 PNG 和元数据，不录制 rosbag2；需要原始 bag 时使用 [bringup 录制入口](../drone_bringup/README.md)。
+
+## 4. 求解双目相机标定
+
+采集结束后执行，替换下面的时间戳目录名：
 
 ```bash
 ros2 run calibration calibrate \
-  --session runs/session_001/images/20261029_120000 \
-  --output runs/session_001/intrinsics/attempt_001 --verbose
+  --session runs/stereo_001/images/YYYYMMDD_HHMMSS \
+  --output runs/stereo_001/intrinsics/attempt_001 \
+  --verbose
 ```
 
-默认要求 ≥30 对有效输入；均匀留出 20% 图像，不参与拟合/剔除；最终训练集 ≥20 对、双目 RMS ≤0.5 px、单图 ≤1.0 px、两相机各自 8×6 网格覆盖率 ≥80%。留出集通过左图 PnP 估计棋盘姿态，再用固定双目外参预测右图，应用同样误差门槛。更改 CLI 阈值会写入报告，降低门槛的实验结果不能用于正式验收。
+输出目录必须尚不存在，重复求解可改用 `attempt_002`。求解器重新读取和检测图像，检查索引、时间戳、尺寸与元数据；有效图像对数量必须达到会话中的 `min_pairs`，默认 30。
 
-成功输出普通 YAML `camchain.yaml`、`cam0.yaml`、`cam1.yaml`；`T_cn_cnm1` 是 **cam0→cam1**，平移单位米，不填入虚构的 IMU 外参。`report.yaml`/`report.txt` 记录剔除、留出误差、覆盖率、内参局部线性协方差/相关性/标准差。`RED` 表示局部不确定度或条件数告警，需要复查；另外报告 22 维联合局部信息协方差：两相机各 8 个内参、双目旋转 3 维切空间和 3 维平移；每幅图的棋盘姿态由双目联合细化后消元，并输出交叉相关性。旋转标准差为度、平移标准差为毫米；这仍是依赖精确棋盘几何与像素噪声假设的局部估计，不包含系统误差或实测重复性。旧 OpenCV 格式 `meta.yaml` 仍可读取。每次求解使用新的输出目录，避免覆盖历史结果。放宽数量、覆盖率或误差阈值必须显式添加 `--diagnostic`；报告会标记非正式结果且不导出相机 YAML。奇异信息矩阵和负方差不会被填成零不确定度。报告明确标注未执行 bootstrap；完整信息矩阵不可观时外参协方差输出 `null` 与失败原因，正式模式不导出标定文件。
+每 5 对有效图像中的第 5 对作为留出数据，约占 20%，不参与左右内参及双目外参拟合。导出的就是训练集模型。留出检查通过左图 PnP 估计棋盘姿态，再用固定的双目外参预测右图角点，没有使用留出数据重新拟合标定参数。
 
-## 合并真实采集会话
+成功后得到：
 
-同一相机、分辨率、棋盘、固定曝光/增益与工厂参数的补充采集可合并，原始文件保持不变：
+```text
+runs/stereo_001/intrinsics/attempt_001/
+├── cam0.yaml           # 左相机模型
+├── cam1.yaml           # 右相机模型
+├── camchain.yaml       # 双目模型、话题与 cam0→cam1 外参
+└── report.yaml         # 训练与留出误差、逐帧信息、基线和覆盖率
+```
+
+## 5. 检查结果
+
+先看 `report.yaml`，结合实际图像判断：
+
+| 字段 | 检查内容 |
+| --- | --- |
+| `training_left_rms_px`、`training_right_rms_px`、`training_stereo_rms_px` | 训练集的左右及双目重投影误差，单位像素 |
+| `heldout_left_rms_px`、`heldout_right_prediction_rms_px` | 未参与拟合的图像上，左图拟合和右图预测误差 |
+| `heldout_per_view`、`rejected_views` | 哪些视角误差大或被拒绝，回看对应图像的模糊、角点和视角 |
+| `baseline_m` | 双目基线长度，单位米，应与相机实际结构一致；格距填错会影响尺度 |
+| `coverage_left_fraction`、`coverage_right_fraction` | 8×6 网格覆盖情况，用于发现采样集中在局部的问题 |
+
+本程序没有统一的 RMS 或覆盖率通过门槛，也不估计相机参数协方差。求解成功只表示数值计算完成；正式使用前应查看留出表现，并通过另一批真实数据检查参数稳定性。
+
+模型采用 pinhole/radtan，畸变系数顺序为 `[k1,k2,p1,p2,k3]`，拟合时约束 `k3=0`，以兼容 OpenVINS 的四参数模型。`cam1.T_cn_cnm1` 将左相机 cam0 中的点变换到右相机 cam1，平移单位为米。
+
+默认输入话题名为 `image_rect_raw`，对应驱动**已矫正的图像平面**。这里求出的参数适用于实际记录的图像，不能称为原始镜头参数，也不能直接套用于另一种分辨率、裁剪或未矫正图像。采集、求解和后续使用应保持相同图像配置。
+
+## 可选：分开启动与检查
+
+需要先确认相机工作时，在终端 A 只启动相机：
 
 ```bash
-ros2 run calibration combine_sessions.py \
-  --session runs/session_001/images/20261029_120000 \
-  --session runs/session_002/images/20261029_130000 \
-  --output runs/combined_001/images
+ros2 launch drone_bringup calib_capture.launch.py start_capture:=false
 ```
 
-必须先停止采集。工具验证索引与双目 PNG、左右时间戳、记录的图像质量和两次相机配置，按原时间戳排序生成新 ID。默认用相对符号链接；`--copy` 可复制原 PNG 字节以独立归档。`combination_manifest.yaml` 记录每帧来源、哈希和原始会话配置；合并结果仍须通过全部默认标定门槛，不代表已完成标定。
-
-## 飞控 IMU 与联合标定
-
-完整实机操作、数据来源与验收要求见 [联合标定手册](../../docs/joint-calibration.md)。入口为 `ros2 run calibration joint_calibrate.py --help`。提供 `inspect`、`convert`、`allan`、`solve`、`validate`、`prepare-openvins`、`export` 子命令。当前用户已取消 MAVLink 测试阶段完整 Allan 分析的前置要求，允许显式 `--noise-prior` 工程先验，见 [ADR 0005](../../docs/adr/0005-mavlink-noise-prior.md)。实际运动、独立留出、真实 Kalibr PDF、联合协方差和 OpenVINS 回放证据仍须通过；缺失时不得发布为已验收标定。
-
-`--profile mavlink_calibration` 必须贯穿所有离线步骤。当前运动和留出包实测频率门槛为 ≥140 Hz；请求/ACK 不证明实际频率。产物记录 `calibration_phase: mavlink_140hz_test`、`deployment_scope: mavlink_140hz_test_only`、`minimum_observed_imu_rate_hz: 140.0` 和 `original_dds_200hz_requirement_satisfied: false`，不改写 DDS 配置或宣称原 A0 ≥200 Hz 目标通过。噪声依据采用 ADR 0005 的当前阶段例外；其他数值/血缘门槛保留，DDS 原路径仍要求完整 Allan。
-
-工程先验必须由用户显式提供文件，不自动生成默认噪声。四个参数 `gyroscope_noise_density`、`gyroscope_random_walk`、`accelerometer_noise_density`、`accelerometer_random_walk` 均须有数值、`kind`、`reference`、`rationale`、`unit`；先验原文件的 SHA-256 随候选及导出归档。必须保留 `noise_basis: engineering_prior`、`noise_model_measured: false`、`original_allan_requirement_satisfied: false`。手册列明连续时间单位；板载 EKF 调参值不能未经模型与单位核对直接改名填入 Kalibr。
-
-先验文件的 `imu` 映射必须与 `--imu` 文件完全相同；四个数值放在 `imu` 中，对应的 `kind/reference/rationale/unit` 放在 `parameter_sources` 中。完整字段约定见 ADR 0005；`--noise-prior` 与 `--allan-report` 互斥，只有当前 MAVLink profile 可使用工程先验例外。
-
-`HIGHRES_IMU` 保留 PX4 偏置补偿区间均值及样本端点时间，消息缺失积分时长，不重造积分中点。时钟拟合误差不能独自证明物理采样同步；实际时差由运动求解及独立留出检查验证。即使本 profile 发布为 `VALIDATED`，使用范围仍限制在上述 MAVLink 测试阶段。
-
-安装离线依赖时使用与 ROS 相同的系统 Python；以下会话名仅为示例，替换为真实录制目录：
+在已加载环境的终端 B 检查输出，预期图像频率约为 30 Hz；`Ctrl+C` 结束频率观察：
 
 ```bash
-/usr/bin/python3 -m venv --system-site-packages .venv-calibration
-source .venv-calibration/bin/activate
-pip install -r src/calibration/requirements-tools.txt
-ros2 run calibration joint_calibrate.py inspect --profile mavlink_calibration --bag runs/motion_001/bag
-ros2 run calibration joint_calibrate.py solve \
-  --profile mavlink_calibration \
-  --bag runs/motion_001/bag --camchain runs/stereo_001/camchain.yaml \
-  --imu runs/noise_prior_001/imu.yaml --noise-prior runs/noise_prior_001/prior.yaml \
-  --session-manifest runs/motion_001/manifest.yaml --output runs/joint_001
-ros2 run calibration joint_calibrate.py validate \
-  --profile mavlink_calibration --candidate runs/joint_001 \
-  --bag runs/heldout_001/bag --session-manifest runs/heldout_001/manifest.yaml
+ros2 topic list
+ros2 topic hz /camera/infra1/image_rect_raw
 ```
 
-当前 MAVLink 工程先验路径不要求短时噪声测试或静止 bag。标定/留出录制时固定棋盘，整体移动相机与飞控，二者安装关系必须刚性固定。`prepare-openvins` 仅生成候选回放输入；实际 OpenVINS 回放通过后，才能向 `export --replay-evidence` 提供真实报告并发布。可选实测或未来 DDS 路径继续使用 ≥3600 秒静止 bag 的 `allan` 命令及匹配的 `--imu`、`--allan-report`；不足时不得声称完成完整 Allan。
-
-## 验证
-
-`colcon test --packages-select calibration` 运行空采集拒绝与 Python 契约测试，不生成棋盘图像或合成标定数据。真实图像检测、求解和导出回归由 `stereo_calibration_real` 覆盖；未设置 `SPR_CALIBRATION_REAL_SESSION` 时明确跳过，设置的目录不存在或不满足默认门槛时失败。
+默认四个话题为 `/camera/infra1/image_rect_raw`、`/camera/infra2/image_rect_raw`、`/camera/infra1/camera_info` 和 `/camera/infra2/camera_info`。确认后，在终端 B 启动 capture：
 
 ```bash
-# 指向已停止采集、满足默认门槛的真实 D435i 会话，包含 meta.yaml、index.csv、left/、right/
-export SPR_CALIBRATION_REAL_SESSION="$PWD/runs/<session>/images/<capture>"
-colcon test --packages-select calibration --event-handlers console_direct+
-colcon test-result --verbose
+ros2 launch drone_bringup calib_capture.launch.py \
+  start_camera:=false output_dir:=runs/stereo_001/images show_ui:=true
 ```
 
-回归在临时目录求解，检查留出误差、双目覆盖、cam0→cam1 变换及协方差，并验证输入文件哈希不变。历史 `--self-test` 和渲染棋盘测试不再注册到默认测试，不用于当前验证。真实图像回归只覆盖相机标定；飞控联合标定仍须实际采集与独立留出验证。
+两次启动应使用同一份 `rig_file`。此时 capture 退出不会停止终端 A 已独立启动的相机，需在终端 A 按 `Ctrl+C`。也可以使用原有 `ros2 launch calibration calib_capture.launch.py` 接入数据流；它只启动订阅器，话题和棋盘参数需自行传入，不会读取 bringup 的 rig 或打开硬件。
+
+## 后续：刚性相机—IMU 联合标定
+
+完成双目相机标定后，使用固定棋盘，整体移动刚性连接的相机和飞控，提供多轴旋转与平移。可以手持组件，无需起飞；相机标定阶段移动棋盘的 PNG 不能代替联合标定运动 bag。
+
+飞控数据路径为 **uXRCE-DDS → `px4_msgs` → `px4_bridge` → `/spr/imu`**。准备 DDS 链路并停止前面的相机 launch 后录制两次独立运动，一次训练、一次验证：
+
+```bash
+ros2 run tools spr record --mode joint --duration 180
+```
+
+该统一录制入口属于 `tools` 包，使用前按 [bringup 说明](../drone_bringup/README.md)构建 `--packages-up-to tools`。使用实际生成的 bag 路径求解和验证，以下输出目录均应尚不存在：
+
+```bash
+ros2 run calibration joinit_calibrate \
+  --bag runs/motion_001/bag \
+  --camchain runs/stereo_001/intrinsics/attempt_001/camchain.yaml \
+  --output runs/joint_001 --verbose
+
+ros2 run calibration validate_joint \
+  --bag runs/heldout_001/bag --candidate runs/joint_001 \
+  --output runs/joint_001_validation
+```
+
+`joinit_calibrate` 保留仓库现有拼写。它固定双目相机模型，联合估计安装旋转、平移、残余时差、常值 IMU 零偏、重力和轨迹；不假设 IMU 位置始终为零。默认读 `/spr/imu` 的 FLU 比力和角速度，不使用 orientation。可选 `--raw-px4` 直接读 `SensorCombined` 与 `TimesyncStatus`，复用 bridge 的积分中点、插值和 FRD→FLU 转换；一次求解只选一个 IMU 来源。
+
+`T_A_B` 将 B 系点转换到 A 系，联合结果 `T_cam_imu` 表示 IMU→相机，平移单位米。时间约定为 `t_imu = t_cam + timeshift_cam_imu`，单位秒；header 已映射到主机 ROS 时间，不再次叠加 DDS 偏移。
+
+成功联合求解输出 `report.yaml`、`camchain.yaml` 和 `openvins_imucam.yaml`，状态为 **`CANDIDATE`**。独立验证默认只报告一致性，状态为 `EVALUATED`；它不代表 OpenVINS 回放精度或飞行验收。OpenVINS 还需有来源的 IMU 噪声和估计器配置；本包不生成虚构噪声参数，也不自动发布标定结果。数据要求、求解参数、误差限值与配置转换限制见[联合标定手册](../../docs/joint-calibration.md)。

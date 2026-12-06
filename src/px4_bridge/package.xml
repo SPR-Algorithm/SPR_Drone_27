@@ -5,13 +5,15 @@
   <description>A0 read-only PX4 IMU frame and time bridge.</description>
   <maintainer email="maintainers@example.invalid">SPR framework/VIO team</maintainer>
   <license>BSD-3-Clause</license>
-  <buildtool_depend>ament_python</buildtool_depend>
-  <exec_depend>rclpy</exec_depend>
-  <exec_depend>rcl_interfaces</exec_depend>
-  <exec_depend>px4_msgs</exec_depend>
-  <exec_depend>sensor_msgs</exec_depend>
-  <exec_depend>diagnostic_msgs</exec_depend>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>rclcpp</depend>
+  <depend>rcl_interfaces</depend>
+  <depend>px4_msgs</depend>
+  <depend>sensor_msgs</depend>
+  <depend>diagnostic_msgs</depend>
+  <test_depend>rclpy</test_depend>
+  <test_depend>ament_index_python</test_depend>
   <test_depend>python3-pytest</test_depend>
-  <test_depend>ament_pytest</test_depend>
-  <export><build_type>ament_python</build_type></export>
+  <test_depend>ament_cmake_pytest</test_depend>
+  <export><build_type>ament_cmake</build_type></export>
 </package>

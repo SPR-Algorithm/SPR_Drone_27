@@ -1,5 +1,5 @@
 #include "board.hpp"
-#include "yaml_io.hpp"
+#include <yaml-cpp/yaml.h>
 
 #include <message_filters/subscriber.h>
 #include <message_filters/sync_policies/approximate_time.h>
@@ -40,6 +40,58 @@ using sensor_msgs::msg::CameraInfo;
 using sensor_msgs::msg::Image;
 using ImageConstPtr = Image::ConstSharedPtr;
 using CameraInfoConstPtr = CameraInfo::ConstSharedPtr;
+
+
+YAML::Node matrixYaml(const cv::Mat& input) {
+  YAML::Node result(YAML::NodeType::Sequence);
+  if (input.empty()) return result;
+  cv::Mat matrix;
+  input.convertTo(matrix, CV_64F);
+  for (int row = 0; row < matrix.rows; ++row) {
+    YAML::Node values(YAML::NodeType::Sequence);
+    for (int col = 0; col < matrix.cols; ++col) {
+      values.push_back(matrix.at<double>(row, col));
+    }
+    values.SetStyle(YAML::EmitterStyle::Flow);
+    result.push_back(values);
+  }
+  return result;
+}
+
+void writeYaml(const fs::path& path, const YAML::Node& data) {
+  const fs::path temporary = path.string() + ".tmp";
+  YAML::Emitter yaml;
+  yaml.SetDoublePrecision(17);
+  yaml << data;
+  if (!yaml.good()) throw std::runtime_error(yaml.GetLastError());
+  std::ofstream output(temporary);
+  output << yaml.c_str() << '\n';
+  output.close();
+  if (!output) throw std::runtime_error("cannot write " + path.string());
+  fs::rename(temporary, path);
+}
+
+YAML::Node cameraInfoYaml(const CameraInfo& info) {
+  YAML::Node result;
+  result["width"] = info.width;
+  result["height"] = info.height;
+  result["frame_id"] = info.header.frame_id;
+  result["stamp_ns"] = rclcpp::Time(info.header.stamp).nanoseconds();
+  result["distortion_model"] = info.distortion_model;
+  result["d"] = YAML::Node(YAML::NodeType::Sequence);
+  for (double value : info.k) result["k"].push_back(value);
+  for (double value : info.d) result["d"].push_back(value);
+  for (double value : info.r) result["r"].push_back(value);
+  for (double value : info.p) result["p"].push_back(value);
+  result["binning_x"] = info.binning_x;
+  result["binning_y"] = info.binning_y;
+  result["roi"]["x_offset"] = info.roi.x_offset;
+  result["roi"]["y_offset"] = info.roi.y_offset;
+  result["roi"]["width"] = info.roi.width;
+  result["roi"]["height"] = info.roi.height;
+  result["roi"]["do_rectify"] = info.roi.do_rectify;
+  return result;
+}
 
 constexpr int kBinsX = 8;
 constexpr int kBinsY = 6;
@@ -113,8 +165,15 @@ class CaptureNode final : public rclcpp::Node {
     if (board_config_.cols < 2 || board_config_.rows < 2 ||
         !std::isfinite(board_config_.square_m) || board_config_.square_m <= 0.0 ||
         min_pairs_ < 3 || !std::isfinite(input_timeout_sec_) || input_timeout_sec_ <= 0.0 ||
-        !std::isfinite(max_stereo_delta_sec_) || max_stereo_delta_sec_ <= 0.0) {
-      throw std::runtime_error("invalid board configuration");
+        !std::isfinite(max_stereo_delta_sec_) || max_stereo_delta_sec_ <= 0.0 ||
+        !std::isfinite(blur_threshold_) || blur_threshold_ < 0.0 ||
+        !std::isfinite(edge_margin_) || edge_margin_ < 0.0 ||
+        !std::isfinite(diversity_translation_) || diversity_translation_ < 0.0 ||
+        !std::isfinite(diversity_rotation_deg_) || diversity_rotation_deg_ < 0.0 ||
+        !std::isfinite(save_cooldown_) || save_cooldown_ < 0.0 ||
+        !std::isfinite(detect_rate_hz) || detect_rate_hz <= 0.0 ||
+        expected_width_ < 0 || expected_height_ < 0) {
+      throw std::runtime_error("invalid capture parameters");
     }
 
     createSession();
@@ -142,13 +201,13 @@ class CaptureNode final : public rclcpp::Node {
   bool quitRequested() const { return quit_requested_; }
   bool showUi() const { return show_ui_; }
 
-  bool finalize() {
+  bool finalize(bool runtime_failed = false) {
+    input_failed_ = input_failed_ || runtime_failed;
     writeIndex();
     writeMeta();
-    const bool ready = !input_failed_ && accepted_.size() >= static_cast<size_t>(min_pairs_) &&
-                       coveragePercent() >= 80;
+    const bool ready = !input_failed_ && accepted_.size() >= static_cast<size_t>(min_pairs_);
     if (!ready) {
-      RCLCPP_ERROR(get_logger(), "capture incomplete: %zu pairs (need %d), left coverage %d%% (need 80%%). Empty/incomplete sessions are not calibration results.",
+      RCLCPP_ERROR(get_logger(), "capture incomplete: %zu pairs (need %d), left coverage %d%% (reported only). Empty/incomplete sessions are not calibration results.",
                    accepted_.size(), min_pairs_, coveragePercent());
     }
     return ready;
@@ -217,8 +276,9 @@ class CaptureNode final : public rclcpp::Node {
     session_start_ = stamp.str();
 
     const fs::path base = fs::path(output_dir_);
+    fs::create_directories(base);
     fs::path session = base / session_start_;
-    for (int suffix = 1; fs::exists(session); ++suffix) {
+    for (int suffix = 1; !fs::create_directory(session); ++suffix) {
       session = base / (session_start_ + "_" + std::to_string(suffix));
     }
     session_dir_ = session;
@@ -274,7 +334,29 @@ class CaptureNode final : public rclcpp::Node {
   }
 
   void onCameraInfo(const CameraInfoConstPtr& message, bool left) {
-    if (message->k[0] <= 0.0) {
+    if (message->width == 0 || message->height == 0 ||
+        message->k[0] <= 0.0 || message->k[4] <= 0.0 ||
+        !std::all_of(message->k.begin(), message->k.end(),
+                     [](double value) { return std::isfinite(value); }) ||
+        !std::all_of(message->d.begin(), message->d.end(),
+                     [](double value) { return std::isfinite(value); }) ||
+        !std::all_of(message->r.begin(), message->r.end(),
+                     [](double value) { return std::isfinite(value); }) ||
+        !std::all_of(message->p.begin(), message->p.end(),
+                     [](double value) { return std::isfinite(value); })) {
+      return;
+    }
+    const bool valid = left ? factory_left_valid_ : factory_right_valid_;
+    const CameraInfo& previous = left ? camera_info_left_ : camera_info_right_;
+    if (valid && !accepted_.empty() &&
+        (previous.width != message->width || previous.height != message->height ||
+         previous.header.frame_id != message->header.frame_id ||
+         previous.k != message->k || previous.d != message->d ||
+         previous.r != message->r || previous.p != message->p ||
+         previous.distortion_model != message->distortion_model)) {
+      RCLCPP_ERROR(get_logger(), "camera_info changed during capture; start a new session");
+      input_failed_ = true;
+      quit_requested_ = true;
       return;
     }
     bool changed = false;
@@ -285,6 +367,7 @@ class CaptureNode final : public rclcpp::Node {
       }
       factory_k_left_ = cameraMatrixFromInfo(*message);
       factory_d_left_ = distortionFromInfo(*message);
+      camera_info_left_ = *message;
     } else {
       if (!factory_right_valid_) {
         factory_right_valid_ = true;
@@ -292,6 +375,7 @@ class CaptureNode final : public rclcpp::Node {
       }
       factory_k_right_ = cameraMatrixFromInfo(*message);
       factory_d_right_ = distortionFromInfo(*message);
+      camera_info_right_ = *message;
     }
     if (changed) {
       writeMeta();
@@ -324,7 +408,9 @@ class CaptureNode final : public rclcpp::Node {
       throw std::runtime_error("unsupported image encoding: " +
                                message.encoding);
     }
-    if (message.width == 0 || message.height == 0) {
+    if (message.width == 0 || message.height == 0 || message.step < message.width ||
+        message.width > static_cast<uint32_t>(std::numeric_limits<int>::max()) ||
+        message.height > static_cast<uint32_t>(std::numeric_limits<int>::max())) {
       throw std::runtime_error("empty image");
     }
     const size_t required =
@@ -415,9 +501,24 @@ class CaptureNode final : public rclcpp::Node {
         pattern.width, pattern.height, board_config_.square_m);
     cv::Mat rotation;
     cv::Mat translation;
+    cv::Mat camera_matrix = factory_k_left_;
+    cv::Mat distortion = factory_d_left_;
+    // RealSense image_rect topics contain undistorted pixels. CameraInfo P
+    // describes that image plane; K/D describe the raw camera model.
+    if (left_image_topic_.find("image_rect") != std::string::npos) {
+      distortion = cv::Mat::zeros(5, 1, CV_64F);
+      if (camera_info_left_.p[0] > 0.0 && camera_info_left_.p[5] > 0.0) {
+        camera_matrix = cv::Mat::eye(3, 3, CV_64F);
+        for (int row = 0; row < 3; ++row) {
+          for (int col = 0; col < 3; ++col) {
+            camera_matrix.at<double>(row, col) = camera_info_left_.p[row * 4 + col];
+          }
+        }
+      }
+    }
     try {
-      if (!cv::solvePnP(object_points, corners, factory_k_left_,
-                        cv::Mat::zeros(4, 1, CV_64F), rotation, translation,
+      if (!cv::solvePnP(object_points, corners, camera_matrix,
+                        distortion, rotation, translation,
                         false, cv::SOLVEPNP_IPPE)) {
         return false;
       }
@@ -480,6 +581,13 @@ class CaptureNode final : public rclcpp::Node {
     }
     const auto now = std::chrono::steady_clock::now();
     last_input_ = now;
+    const int64_t left_stamp = rclcpp::Time(left_message->header.stamp).nanoseconds();
+    const int64_t right_stamp = rclcpp::Time(right_message->header.stamp).nanoseconds();
+    if (left_stamp <= 0 || right_stamp <= 0 ||
+        std::abs(static_cast<double>(right_stamp - left_stamp)) > max_stereo_delta_sec_ * 1e9) {
+      status_reason_ = "invalid timestamps or stereo time difference";
+      return;
+    }
     if (detect_period_.count() > 0 && now - last_detect_ < detect_period_) {
       return;
     }
@@ -536,6 +644,12 @@ class CaptureNode final : public rclcpp::Node {
     latest_stamp_ns_ =
         rclcpp::Time(left_message->header.stamp).nanoseconds();
     latest_right_stamp_ns_ = rclcpp::Time(right_message->header.stamp).nanoseconds();
+    if (!accepted_.empty() &&
+        (latest_stamp_ns_ <= accepted_.back().stamp_ns ||
+         latest_right_stamp_ns_ <= accepted_.back().right_stamp_ns)) {
+      status_reason_ = "non-increasing image timestamps";
+      return;
+    }
     left_frame_id_ = left_message->header.frame_id;
     right_frame_id_ = right_message->header.frame_id;
 
@@ -609,6 +723,22 @@ class CaptureNode final : public rclcpp::Node {
   void saveCurrent(bool forced) {
     if (latest_left_gray_.empty() || latest_right_gray_.empty()) {
       RCLCPP_WARN(get_logger(), "cannot save: no current stereo image pair");
+      return;
+    }
+    if (!factory_left_valid_ || !factory_right_valid_ ||
+        camera_info_left_.width != static_cast<uint32_t>(latest_left_gray_.cols) ||
+        camera_info_left_.height != static_cast<uint32_t>(latest_left_gray_.rows) ||
+        camera_info_right_.width != static_cast<uint32_t>(latest_right_gray_.cols) ||
+        camera_info_right_.height != static_cast<uint32_t>(latest_right_gray_.rows) ||
+        camera_info_left_.header.frame_id != left_frame_id_ ||
+        camera_info_right_.header.frame_id != right_frame_id_) {
+      status_reason_ = "waiting for matching camera_info on both streams";
+      return;
+    }
+    if (!accepted_.empty() &&
+        (latest_stamp_ns_ <= accepted_.back().stamp_ns ||
+         latest_right_stamp_ns_ <= accepted_.back().right_stamp_ns)) {
+      status_reason_ = "this pair was already saved or timestamps moved backwards";
       return;
     }
     if (forced) {
@@ -780,7 +910,8 @@ class CaptureNode final : public rclcpp::Node {
   }
 
   void writeIndex() const {
-    std::ofstream os(session_dir_ / "index.csv");
+    const fs::path temporary = session_dir_ / "index.csv.tmp";
+    std::ofstream os(temporary);
     if (!os) {
       throw std::runtime_error("cannot write capture index");
     }
@@ -796,11 +927,26 @@ class CaptureNode final : public rclcpp::Node {
          << view.centroid.y << ',' << view.scale_px << ',' << view.right_stamp_ns << ','
          << view.right_stamp_ns - view.stamp_ns << '\n';
     }
+    os.close();
+    if (!os) throw std::runtime_error("failed writing capture index");
+    fs::rename(temporary, session_dir_ / "index.csv");
   }
 
   void writeMeta() const {
     YAML::Node meta;
     meta["schema_version"] = 1;
+    meta["board"]["cols"] = board_config_.cols;
+    meta["board"]["rows"] = board_config_.rows;
+    meta["board"]["square_m"] = board_config_.square_m;
+    meta["board"]["auto_orientation"] = board_config_.auto_orientation;
+    meta["left"]["image_topic"] = left_image_topic_;
+    meta["right"]["image_topic"] = right_image_topic_;
+    meta["left"]["frame_id"] = left_frame_id_;
+    meta["right"]["frame_id"] = right_frame_id_;
+    meta["left"]["camera_info_topic"] = left_info_topic_;
+    meta["right"]["camera_info_topic"] = right_info_topic_;
+    if (factory_left_valid_) meta["left"]["camera_info"] = cameraInfoYaml(camera_info_left_);
+    if (factory_right_valid_) meta["right"]["camera_info"] = cameraInfoYaml(camera_info_right_);
     meta["board_cols"] = board_config_.cols;
     meta["board_rows"] = board_config_.rows;
     meta["square_size_m"] = board_config_.square_m;
@@ -815,19 +961,20 @@ class CaptureNode final : public rclcpp::Node {
     meta["max_stereo_delta_sec"] = max_stereo_delta_sec_;
     meta["factory_valid"] = factory_left_valid_ && factory_right_valid_;
     if (factory_left_valid_) {
-      meta["factory_k_left"] = spr_calib::matrixYaml(factory_k_left_);
-      meta["factory_d_left"] = spr_calib::matrixYaml(factory_d_left_);
+      meta["factory_k_left"] = matrixYaml(factory_k_left_);
+      meta["factory_d_left"] = matrixYaml(factory_d_left_);
     }
     if (factory_right_valid_) {
-      meta["factory_k_right"] = spr_calib::matrixYaml(factory_k_right_);
-      meta["factory_d_right"] = spr_calib::matrixYaml(factory_d_right_);
+      meta["factory_k_right"] = matrixYaml(factory_k_right_);
+      meta["factory_d_right"] = matrixYaml(factory_d_right_);
     }
     meta["min_pairs"] = min_pairs_;
     meta["accepted_pairs"] = accepted_.size();
     meta["input_failed"] = input_failed_;
     meta["coverage_left_percent"] = coveragePercent();
+    meta["coverage_policy"] = "reported only; no fixed coverage acceptance threshold";
     meta["status"] = accepted_.empty() ? "empty" : (input_failed_ ? "input_error" :
-        (accepted_.size() >= static_cast<size_t>(min_pairs_) && coveragePercent() >= 80 ? "ready" : "incomplete"));
+        (accepted_.size() >= static_cast<size_t>(min_pairs_) ? "ready" : "incomplete"));
     meta["blur_threshold"] = blur_threshold_;
     meta["edge_margin"] = edge_margin_;
     meta["diversity_translation_m"] = diversity_translation_;
@@ -835,7 +982,7 @@ class CaptureNode final : public rclcpp::Node {
     meta["auto_save"] = auto_save_;
     meta["session_start"] = session_start_;
     meta["source"] = "derived_pngs; retain original rosbag2 for provenance";
-    spr_calib::writeYaml(session_dir_ / "meta.yaml", meta);
+    writeYaml(session_dir_ / "meta.yaml", meta);
   }
 
   // Parameters and state.
@@ -880,6 +1027,8 @@ class CaptureNode final : public rclcpp::Node {
   cv::Mat factory_d_left_;
   cv::Mat factory_k_right_;
   cv::Mat factory_d_right_;
+  CameraInfo camera_info_left_;
+  CameraInfo camera_info_right_;
 
   cv::Mat latest_left_gray_;
   cv::Mat latest_right_gray_;
@@ -926,19 +1075,25 @@ int main(int argc, char** argv) {
 
   rclcpp::executors::SingleThreadedExecutor executor;
   executor.add_node(node);
-  while (rclcpp::ok() && !node->quitRequested()) {
-    executor.spin_some();
-    node->render();
-    if (!node->showUi()) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  bool runtime_failed = false;
+  try {
+    while (rclcpp::ok() && !node->quitRequested()) {
+      executor.spin_some();
+      node->render();
+      if (!node->showUi()) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+      }
     }
+  } catch (const std::exception& error) {
+    std::cerr << "capture stopped after error: " << error.what() << '\n';
+    runtime_failed = true;
   }
   bool ready = false;
   try {
-    ready = node->finalize();
+    ready = node->finalize(runtime_failed);
   } catch (const std::exception& error) {
     std::cerr << "failed to finalize capture: " << error.what() << "\n";
   }
   rclcpp::shutdown();
-  return ready ? 0 : 1;
+  return ready && !runtime_failed ? 0 : 1;
 }

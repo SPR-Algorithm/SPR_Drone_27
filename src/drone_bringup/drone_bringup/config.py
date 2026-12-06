@@ -8,16 +8,19 @@ import jsonschema
 import yaml
 
 
-def default_rig(profile="mavlink_calibration"):
+def default_rig(profile="dds_runtime"):
+    if profile != "dds_runtime":
+        raise ValueError("only the dds_runtime profile is supported")
     from ament_index_python.packages import get_package_share_directory
-    filename = "d435i_mavlink.yaml" if profile == "mavlink_calibration" else "d435i.yaml"
-    return Path(get_package_share_directory("drone_bringup")) / "config/rig" / filename
+    return Path(get_package_share_directory("drone_bringup")) / "config/rig/d435i.yaml"
 
 
 def schema_path(rig_path, profile="dds_runtime"):
+    if profile != "dds_runtime":
+        raise ValueError("only the dds_runtime profile is supported")
     # Installed and source-tree config use the same relative layout.
     here = Path(__file__).resolve()
-    filename = "rig_mavlink.schema.json" if profile == "mavlink_calibration" else "rig.schema.json"
+    filename = "rig.schema.json"
     source = here.parent.parent / "config" / filename
     if source.exists():
         return source
@@ -79,9 +82,6 @@ def imu_provenance(rig, baseline, synchronization):
     PX4 already applies host synchronization before publishing SensorCombined.
     The host-minus-PX4 offset is recorded for audit, never added a second time.
     """
-    if rig.get("calibration_profile") == "mavlink_calibration":
-        from .mavlink_contract import mavlink_provenance
-        return mavlink_provenance(rig, baseline, synchronization)
     snapshot = copy.deepcopy(synchronization)
     if snapshot.get("level") != 0 or str(snapshot.get("sync_ready")).lower() != "true":
         raise ValueError("IMU provenance requires a healthy synchronized bridge diagnostic")

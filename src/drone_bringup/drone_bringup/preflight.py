@@ -1,9 +1,25 @@
 """Bounded sensor observations and fail-closed checks."""
 from collections import deque
+import ast
 import math
 import time
 
-from .mavlink_contract import diagnostic_snapshot
+from .config import imu_provenance
+
+
+def diagnostic_snapshot(status, received_at_ns):
+    """Decode ROS diagnostic levels and KeyValues into typed run evidence."""
+    level = status.level
+    if isinstance(level, (bytes, bytearray)):
+        level = int.from_bytes(level, "little")
+    result = {}
+    for value in status.values:
+        try:
+            result[value.key] = ast.literal_eval(value.value)
+        except (ValueError, SyntaxError):
+            result[value.key] = value.value
+    result.update(level=int(level), message=status.message, received_at_ns=received_at_ns)
+    return result
 
 
 def stream_metrics(samples, now_ns):
@@ -123,11 +139,8 @@ class SensorProbe:
         self.samples[topic].append(data)
 
     def diagnostic(self, msg):
-        expected_name = ("drone_bringup/mavlink_imu"
-                         if self.rig.get("calibration_profile") == "mavlink_calibration"
-                         else "px4_bridge/imu")
         for status in msg.status:
-            if status.name == expected_name:
+            if status.name == "px4_bridge/imu":
                 # ROS distributions expose DiagnosticStatus.level as either an
                 # integer or a byte. Apply the same normalization to both inputs.
                 self.sync = diagnostic_snapshot(status, self.node.get_clock().now().nanoseconds)
@@ -196,10 +209,8 @@ class SensorProbe:
             if len(endpoints) != 1:
                 raise ValueError(f"{topic}: expected exactly one publisher, got {len(endpoints)}")
             if topic == self.rig["imu"]["topic"]:
-                expected_node = ("calibration_mavlink_imu" if self.rig.get("calibration_profile") ==
-                                 "mavlink_calibration" else "px4_bridge")
-                if endpoints[0].node_name != expected_node:
-                    raise ValueError(f"{topic}: source is not {expected_node}")
+                if endpoints[0].node_name != "px4_bridge":
+                    raise ValueError(f"{topic}: source is not px4_bridge")
         result = validate_streams(recent, self.rig, now, self.camera, self.imu,
                                   allan_sampling=self.allan_sampling)
         if self.imu:
@@ -220,8 +231,7 @@ class SensorProbe:
                 continue
             try:
                 summary = self.validate()
-                from .mavlink_contract import mavlink_provenance
-                mavlink_provenance(self.rig, {}, summary["imu_sync"])
+                imu_provenance(self.rig, {}, summary["imu_sync"])
                 return summary
             except (ValueError, KeyError) as exception:
                 error = str(exception)
