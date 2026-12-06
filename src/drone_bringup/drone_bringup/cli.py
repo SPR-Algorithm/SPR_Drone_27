@@ -182,7 +182,7 @@ def record(args):
             verify_serial_free(rig["agent"]["serial_port"])
             agent = shutil.which(os.path.expanduser(rig["agent"]["executable"]))
             if not agent:
-                raise RuntimeError("MicroXRCEAgent not installed; see docs/environment.md")
+                raise RuntimeError("MicroXRCEAgent not found. Check agent.executable in the selected rig.")
             supervisor.start("agent", [agent, "serial", "--dev", rig["agent"]["serial_port"],
                                       "-b", str(rig["agent"]["baudrate"])], env)
             from ament_index_python.packages import get_package_share_directory
@@ -323,20 +323,58 @@ def record(args):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    check = sub.add_parser("check-rig", help="validate rig schema without hardware")
-    check.add_argument("--rig", type=Path)
+    check = sub.add_parser(
+        "check-rig", help="validate rig schema without hardware",
+        description="Check the rig schema and fixed stereo topic names offline.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=("To check the selected RealSense driver and linked SDK in this shell, run\n"
+                "  ros2 pkg prefix realsense2_camera\n"
+                '  ldd "$(ros2 pkg prefix realsense2_camera)/lib/librealsense2_camera.so" | grep librealsense2\n'
+                "Check that the package prefix belongs to this workspace.\n"
+                "In a camera session's camera.log, 'Built with LibRealSense' gives the build SDK.\n"
+                "'Running with LibRealSense' gives the loaded SDK."))
+    check.add_argument("--rig", type=Path, help="rig YAML (defaults to the installed d435i rig)")
     check.add_argument("--profile", choices=("dds_runtime",), default="dds_runtime")
-    capture = sub.add_parser("record", help="start unique device processes and record real sensor data")
-    capture.add_argument("--mode", choices=("camera", "stereo", "joint", "allan", "imu"), required=True)
+    capture = sub.add_parser(
+        "record", help="start unique device processes and record real sensor data",
+        description=("Record one bench session with exclusive access to the selected devices.\n"
+                     "Formal recording checks the Git baseline before opening devices. Applying the\n"
+                     "historical OpenVINS Jazzy patch in the capture checkout fails this check."),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=("camera  Bag of left/right IR images and both CameraInfo streams.\n"
+                "stereo  Same camera bag plus accepted checkerboard PNG pairs under images/.\n"
+                "        Vary board position, distance and tilt. Inspect coverage at the end.\n"
+                "imu     Bag of raw SensorCombined and TimesyncStatus, adapted IMU and bridge\n"
+                "        diagnostics. Request at least 10 seconds.\n"
+                "joint   One bag with all camera and IMU streams listed above. PNGs are optional\n"
+                "        (--save-board-images). Keep the board fixed. Move the camera and flight\n"
+                "        controller as one rigid assembly about multiple axes. Record separate\n"
+                "        training and held-out motion bags.\n"
+                "allan   Intended for the same IMU streams at rest, for at least one hour of\n"
+                "        bag data. This checkout does not ship spr_calibration.allan. Without\n"
+                "        that helper, preflight stops before the recorder starts.\n\n"
+                "IMU preflight requires DDS-source TimesyncStatus and an observed output rate\n"
+                "at or above imu.min_rate_hz in the selected rig."))
+    capture.add_argument("--mode", choices=("camera", "stereo", "joint", "allan", "imu"), required=True,
+                         help="select the sensors and session outputs described below")
     capture.add_argument("--profile", choices=("dds_runtime",), default="dds_runtime")
-    capture.add_argument("--rig", type=Path)
-    capture.add_argument("--repository", type=Path, default=Path.cwd())
-    capture.add_argument("--runs", type=Path, default=Path.cwd() / "runs")
-    capture.add_argument("--duration", type=float, default=120.0)
-    capture.add_argument("--experimental", action="store_true")
-    capture.add_argument("--show-ui", action="store_true", help="show calibration preview windows")
+    capture.add_argument("--rig", type=Path, help="rig YAML (default: installed d435i rig). "
+                         "Its IMU settings override the corresponding px4.yaml defaults")
+    capture.add_argument("--repository", type=Path, default=Path.cwd(), help="Git root for run provenance")
+    capture.add_argument("--runs", type=Path, default=Path.cwd() / "runs",
+                         help="parent for session directories with manifest.yaml, report.html and logs. "
+                              "The recorder writes bag/ after preflight")
+    capture.add_argument("--duration", type=float, default=120.0, help="recording duration in seconds")
+    capture.add_argument("--experimental", action="store_true",
+                         help="allow a dirty Git baseline and mark the session experimental. "
+                              "Preflight still applies. Recording continues after runtime sensor "
+                              "quality errors and the session finishes FAILED if any occur")
+    capture.add_argument("--show-ui", action="store_true",
+                         help="show the checkerboard preview in stereo mode or in joint mode "
+                              "with --save-board-images")
     capture.add_argument("--save-board-images", action="store_true",
-                         help="optionally save checkerboard PNGs alongside a joint bag; no stereo coverage gate")
+                         help="also save accepted checkerboard PNG pairs under images/ in joint mode. "
+                              "The joint bag can complete independently of this image capture")
     capture.add_argument("--capture-executable", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if args.command == "check-rig":

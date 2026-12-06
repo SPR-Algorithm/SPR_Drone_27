@@ -1,6 +1,6 @@
 # GitHub 无人机视觉导航项目的架构与测试
 
-检索日期为 2026-12-03。按视觉惯性定位、无人机轨迹规划、ROS 任务集成三个方向检索 GitHub，选取六个能从源码追到运行入口和测试材料的上游仓库。源码链接固定到所查提交，CI 记录链接指向具体跑次。文中区分了上游配置的测试流程、作者报告的结果和公开 CI 的执行记录。
+研究归档（2026-12-03）。按视觉惯性定位、无人机轨迹规划、ROS 任务集成三个方向检索 GitHub，选取六个能从源码追到运行入口和测试材料的上游仓库。源码链接固定到所查提交，CI 记录链接指向具体跑次。文中区分了上游配置的测试流程、作者报告的结果和公开 CI 的执行记录。
 
 | 要回答的问题 | 最有参考价值的项目 | 输入和观察量 |
 | --- | --- | --- |
@@ -10,7 +10,7 @@
 
 ## OpenVINS 的 ROS 2 订阅与轨迹评估
 
-本项目锁定的 OpenVINS 子模块与调研提交 `6948812` 相同。上游用 `ov_core` 跟踪稀疏图像特征，用 `ov_init` 初始化，`ov_msckf` 用 IMU 传播状态，再用多帧视觉观测做 MSCKF 滤波更新。ROS 2 启动文件把估计配置传给 `run_subscribe_msckf`。适配层提供 `odomimu`（里程计）和 `pathimu`（轨迹）。该版本在初始化完成一秒后、传播成功且已有订阅者时发布里程计，消息的父、子坐标系分别是 `global`、`imu`。[估计器组成](https://github.com/rpng/open_vins/blob/69488123ed9362dd44b6f28e7f4680abbff1442b/ov_msckf/src/core/VioManager.cpp#L128-L156) · [ROS 2 启动入口](https://github.com/rpng/open_vins/blob/69488123ed9362dd44b6f28e7f4680abbff1442b/ov_msckf/launch/subscribe.launch.py#L48-L91) · [发布话题](https://github.com/rpng/open_vins/blob/69488123ed9362dd44b6f28e7f4680abbff1442b/ov_msckf/src/ros/ROS2Visualizer.cpp#L45-L55) · [里程计消息](https://github.com/rpng/open_vins/blob/69488123ed9362dd44b6f28e7f4680abbff1442b/ov_msckf/src/ros/ROS2Visualizer.cpp#L269-L324)
+调研时 SPR_Drone_27 的 OpenVINS 子模块锁定在 `6948812`。上游用 `ov_core` 跟踪稀疏图像特征，用 `ov_init` 初始化，`ov_msckf` 用 IMU 传播状态，再用多帧视觉观测做 MSCKF 滤波更新。ROS 2 启动文件把估计配置传给 `run_subscribe_msckf`。适配层提供 `odomimu`（里程计）和 `pathimu`（轨迹）。该版本在初始化完成一秒后、传播成功且已有订阅者时发布里程计，消息的父、子坐标系分别是 `global`、`imu`。[估计器组成](https://github.com/rpng/open_vins/blob/69488123ed9362dd44b6f28e7f4680abbff1442b/ov_msckf/src/core/VioManager.cpp#L128-L156) · [ROS 2 启动入口](https://github.com/rpng/open_vins/blob/69488123ed9362dd44b6f28e7f4680abbff1442b/ov_msckf/launch/subscribe.launch.py#L48-L91) · [发布话题](https://github.com/rpng/open_vins/blob/69488123ed9362dd44b6f28e7f4680abbff1442b/ov_msckf/src/ros/ROS2Visualizer.cpp#L45-L55) · [里程计消息](https://github.com/rpng/open_vins/blob/69488123ed9362dd44b6f28e7f4680abbff1442b/ov_msckf/src/ros/ROS2Visualizer.cpp#L269-L324)
 
 上游教程用 `euroc_mav` 配置启动同一订阅节点，在另一终端用 rosbag2 回放 `V1_01_easy`。把估计轨迹与参考轨迹按时间对应并对齐后，`ov_eval/error_singlerun` 计算绝对轨迹误差（ATE）和按路段长度统计的相对位姿误差（RPE）。前者看整段是否偏离参考，后者看走过一段距离后积累了多少漂移。该版本的 ROS 2 构建提供评估工具，未启用教程里的记录器 `pose_to_file`。回放时可用 rosbag2 记录 `odomimu`，再导出带时间戳的估计轨迹。[EuRoC 回放](https://github.com/rpng/open_vins/blob/69488123ed9362dd44b6f28e7f4680abbff1442b/docs/gs-tutorial.dox#L141-L156) · [评估程序](https://github.com/rpng/open_vins/blob/69488123ed9362dd44b6f28e7f4680abbff1442b/ov_eval/src/error_singlerun.cpp#L90-L145) · [ROS 2 评估目标](https://github.com/rpng/open_vins/blob/69488123ed9362dd44b6f28e7f4680abbff1442b/ov_eval/cmake/ROS2.cmake#L61-L87)
 
@@ -50,14 +50,6 @@ Gazebo 的 `full_sim.launch` 默认关闭机载估计，将仿真真值里程计
 
 地图与规划模块的 CI 构建并推送镜像，对应 Dockerfile 执行 `catkin build`。实机录制入口保留双目原图、IMU、VIO 和 TF，供离线复查。作者提供林地实机实验视频，并说明论文和视频使用的是此前的 ROS 1 系统。ROS 2 Jazzy 分支仍属实验性移植，部分外部依赖有待移植。[镜像 CI](https://github.com/KumarRobotics/kr_autonomous_flight/blob/385e7e34fd97cb18dd0c9169fe2f510d30314548/.github/workflows/docker-build-map-plan.yaml#L41-L53) · [Noetic 构建步骤](https://github.com/KumarRobotics/kr_autonomous_flight/blob/385e7e34fd97cb18dd0c9169fe2f510d30314548/autonomy_core/map_plan/Dockerfile#L3-L20) · [录制话题](https://github.com/KumarRobotics/kr_autonomous_flight/blob/385e7e34fd97cb18dd0c9169fe2f510d30314548/autonomy_real/real_experiment_launch/launch/record_bag.launch#L4-L29) · [实机视频与分支说明](https://github.com/KumarRobotics/kr_autonomous_flight/blob/385e7e34fd97cb18dd0c9169fe2f510d30314548/README.md#L19-L32)
 
-## 与 SPR_Drone_27 的对应关系
+## 轨迹比较的输入
 
-当前 A0 交付是使用双目图像和 PX4 IMU 持续输出位姿与最小定位状态。OpenVINS 订阅节点和离线评估与此最接近。VINS-Fusion 适合对比估计算法，Kimera-VIO 适合参考结果记录方式。Fast-Planner 与 KR 的规划部分则假定已有定位输出，适合后续研究定位结果如何被消费。以下是基于仓库证据和本项目需求的工程判断。[项目阶段与验收](../Project.md#52-a0-功能验收表) · [项目接口](interfaces.md)
-
-| 场景 | 适合采用的输入 | 能据此判断的结果 |
-| --- | --- | --- |
-| 公开数据回放 | 固定 EuRoC 序列、双目＋IMU 模式和标定参数，记录算法提交、是否启用回环及轨迹对齐方法。 | 检查初始化、位姿时间覆盖和中断。用独立真值计算 ATE、分段 RPE。算法间比较应选同一段数据和同一类轨迹输出。 |
-| 本项目独立录包 | 回放未用于标定求解的双目＋PX4 `/spr/imu` 运动包，使用该设备的外参、残余时差和可追溯噪声配置。直接使用包内已映射的采样时间。 | 检查实际话题、帧、时间连续性、初始化和重置。没有外部真值时，记录方向、掉线和已知运动的一致性，绝对精度留待有参考轨迹时测量。 |
-| 公共输出与目标板 | 对照上游 `global` / `imu` 与本项目的参考系、刚体参考点及 `imu_link` 约定。观察位姿订阅方在初始化前、定位可用、数据中断与重置时读到的状态。 | 判断其他模块能否识别有效输出。目标 RK3576 上的连续运行与时序，由项目规定的人工功能验收确认。 |
-
-评估时要核对轨迹的时间单位与四元数顺序。本项目标定求解输出候选结果，独立留出包可检查外参与时差的一致性，随后才用定位轨迹评估 VIO。本次调研复核了上游源码与已有记录，表中的本机回放和目标板验收属于后续验证。[上游轨迹格式](https://github.com/rpng/open_vins/blob/69488123ed9362dd44b6f28e7f4680abbff1442b/docs/eval-error.dox#L34-L47) · [联合标定手册](joint-calibration.md#求解与独立验证) · [DDS 时间约定](time.md) · [公共位姿与最小状态](../Project.md#req-a0-008公共位姿与最小定位状态)
+比较不同估计器时，选同一段 EuRoC 双目与 IMU 数据、同一类轨迹输出，记录算法提交、标定参数、回环设置与对齐方法。计算 ATE 和分段 RPE 前，先核对真值与估计轨迹的时间单位、四元数顺序和共同覆盖时段。自采数据缺少独立真值时，仍可检查初始化、方向、掉线和重置。[上游轨迹格式](https://github.com/rpng/open_vins/blob/69488123ed9362dd44b6f28e7f4680abbff1442b/docs/eval-error.dox#L34-L47)

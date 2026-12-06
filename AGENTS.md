@@ -7,37 +7,13 @@
 
 ## 1. Quick Commands
 
-> 请按项目 `README.md` 中的实际环境执行，勿混用不同 ROS 2 发行版的构建产物。
-
-```bash
-# 加载环境（请替换为实际发行版，如 humble / jazzy）
-source /opt/ros/<ROS_DISTRO>/setup.bash
-source install/setup.bash
-
-# 局部构建（优先仅构建修改涉及的包）
-colcon build --packages-select <pkg_name> --symlink-install
-
-# 仅在需要运行已注册的自动化测试时执行
-colcon test --packages-select <pkg_name>
-```
+准备新工作区时按 [README.md](README.md) 加载对应 ROS 2 环境，不同发行版使用各自的构建产物。依赖已安装时优先用 `colcon build --packages-select <pkg_name> --symlink-install` 局部构建。需要运行已注册的测试时使用 `colcon test --packages-select <pkg_name>`。
 
 ---
 
 ## 2. Project Structure & Architecture
 
-`Project.md` 描述目标与系统架构，`README.md` 说明构建与运行，重要决策记录在 `docs/adr/`。**以当前实际仓库结构为准，不为对齐模板而移动已有代码。**
-
-### Module Responsibilities
-- `src/`：ROS 2 功能包、节点与业务代码，通常包含以下逻辑模块：
-  - `drone_bringup/`：设备配置、启动文件与运行场景
-  - `calibration/`：相机标定、相机—IMU 联合标定
-  - `px4_bridge/`：飞控通信、消息处理与协议适配
-  - `open_vins/`：外部 VIO 算法及其原有代码（第三方）
-  - `localization/`：项目专用定位接入与数据处理（按需建立）
-  - `navigation/`：导航任务、轨迹跟随与决策（按需建立）
-- `tools/`：确有跨模块复用需求的共享工具
-- `scripts/`：数据处理、调试与实验辅助脚本
-- `docs/`：操作说明、接口约定与开发文档
+确定模块职责、功能范围和需求编号时读 [Project.md](Project.md)。变更跨包话题、坐标系或时间基准时读[接口表](docs/interfaces.md)。以当前仓库结构为准，重要架构决策按需记录在 `docs/adr/`。
 
 ### Architecture & Dependencies
 - **职责单一**：业务算法、硬件接口与启动逻辑保持独立，新功能优先放入现有匹配模块。
@@ -65,6 +41,7 @@ colcon test --packages-select <pkg_name>
 ### Readability
 - 涉及坐标变换、角度、时间戳及物理量时，必须明确**坐标系、单位、方向与时间基准**。
 - 注释重点说明算法原理、设计原因和特殊处理，不逐行复述代码。
+- 字段含义写在消息或类型定义旁，参数单位和适用范围写进配置或 schema。操作者需要知道的前提写进命令帮助或 launch 参数说明。
 - 避免隐藏全局状态、无意义多层封装和多余的数据转换。
 
 ---

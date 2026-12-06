@@ -7,10 +7,11 @@
 namespace {
 
 void usage() {
-  std::cout << "Native rigid camera-IMU calibration; fixed checkerboard, freely moving assembly.\n"
+  std::cout << "Native rigid camera-IMU calibration with a fixed checkerboard and freely moving assembly.\n"
             << "Usage: joinit_calibrate --bag <rosbag2> --camchain <stereo.yaml> --output <new-dir>\n"
-            << "  --raw-px4                    Read SensorCombined + TimesyncStatus instead of /spr/imu\n"
-            << "  --imu-topic <topic>           Override selected IMU topic (never combine both sources)\n"
+            << "Use camchain.yaml from stereo calibration at the recorded resolution and image mode.\n"
+            << "  --raw-px4                    Read raw SensorCombined with DDS synchronization\n"
+            << "  --imu-topic <topic>          Override the selected IMU topic (adapted default /spr/imu)\n"
             << "  --max-time-offset <seconds>  Residual DDS-mapped camera/IMU offset bound (default .05)\n"
             << "  --max-iterations <count>      Ceres iteration limit (default 60)\n"
             << "  --max-frames <count>          Limit visual observations (default 400)\n"
@@ -18,8 +19,11 @@ void usage() {
             << "  --max-imu-gap <s>             Reject discontinuous IMU (default .1)\n"
             << "  --max-visual-gap <s>          Reject visual track gaps (default .25)\n"
             << "  --max-pnp-rms <px>            Input pose gate (default 5, not acceptance)\n"
-            << "  --verbose                    Print solver progress\n"
-            << "Output is a numerical CANDIDATE, not measured VIO or flight acceptance.\n";
+            << "  --verbose                    Print solver progress\n";
+  spr_calib::printRawPx4InputHelp(std::cout);
+  std::cout << "A CANDIDATE produces report.yaml, camchain.yaml and openvins_imucam.yaml.\n"
+            << "The OpenVINS camera chain includes the fitted extrinsics and residual time offset.\n"
+            << "Supply IMU noise and estimator settings separately. Use validate_joint on a held-out bag.\n";
 }
 
 double number(const std::string& value, const std::string& option) {

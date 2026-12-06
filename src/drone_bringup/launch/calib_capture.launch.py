@@ -91,9 +91,11 @@ def generate_launch_description():
             FindPackageShare("drone_bringup"), "config", "rig", "d435i.yaml"]),
             description="Rig YAML providing camera, board and capture settings"),
         DeclareLaunchArgument("output_dir", default_value="runs/stereo/images",
-            description="Parent directory; capture creates a unique session below it"),
+            description="Parent for standalone PNG sessions (left/, right/, index.csv, meta.yaml). "
+                        "Pass the printed session path to calibrate --session. "
+                        "Use spr record --mode stereo to record a companion bag"),
         DeclareLaunchArgument("show_ui", default_value="true",
-            description="Show capture preview; set false for a headless session"),
+            description="Show preview (Q to finish). For headless capture set false and finish with Ctrl+C"),
         DeclareLaunchArgument("start_camera", default_value="true",
             description="Start and own the camera; false subscribes to an existing driver"),
         DeclareLaunchArgument("start_capture", default_value="true",

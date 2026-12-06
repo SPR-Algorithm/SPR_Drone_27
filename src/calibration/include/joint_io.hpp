@@ -2,15 +2,24 @@
 
 #include "joint_optimizer.hpp"
 
+#include <px4_bridge/conversion.hpp>
 #include <yaml-cpp/yaml.h>
 
 #include <cmath>
 #include <fstream>
 #include <iomanip>
 #include <limits>
+#include <ostream>
 #include <stdexcept>
 
 namespace spr_calib {
+
+inline void printRawPx4InputHelp(std::ostream& out) {
+  out << "--raw-px4 needs " << px4_bridge::TimeSyncConfig{}.min_samples
+      << " consecutive healthy DDS TimesyncStatus messages on\n"
+      << DataOptions{}.timesync_topic << " in each bag. Earlier IMU samples and images are discarded.\n"
+      << "A short bag may have too little usable motion after sync.\n";
+}
 
 inline YAML::Node vectorYaml(const Eigen::Vector3d& value) {
   YAML::Node node(YAML::NodeType::Sequence);

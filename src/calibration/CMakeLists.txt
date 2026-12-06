@@ -48,6 +48,5 @@ target_link_libraries(validate_joint calibration_joint)
 install(TARGETS capture calibrate joinit_calibrate validate_joint
   DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY launch DESTINATION share/${PROJECT_NAME})
-install(FILES README.md DESTINATION share/${PROJECT_NAME})
 
 ament_package()

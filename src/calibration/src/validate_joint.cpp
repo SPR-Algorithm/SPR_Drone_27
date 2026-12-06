@@ -13,8 +13,11 @@ void usage() {
             << "  [--max-frames <count>] [--max-imu-gap <s>] [--max-visual-gap <s>] [--max-pnp-rms <px>]\n"
             << "  Optional explicit acceptance limits:\n"
             << "  --max-reprojection-rms <px> --max-gyro-rms <rad/s>\n"
-            << "  --max-accel-rms <m/s^2> --max-position-rms <m>\n"
-            << "Without limits, reports consistency metrics without declaring accuracy accepted.\n";
+            << "  --max-accel-rms <m/s^2> --max-position-rms <m>\n";
+  spr_calib::printRawPx4InputHelp(std::cout);
+  std::cout << "Record a separate motion sequence with the same rigid mounting and camera model.\n"
+            << "Keep the board fixed during each bag. Candidate extrinsics, time offset and biases stay fixed.\n"
+            << "validation.yaml reports EVALUATED by default, or PASSED_EXPLICIT_LIMITS/FAILED with limits.\n";
 }
 
 double number(const std::string& value) {

@@ -9,6 +9,7 @@ camera:
   exposure: 16000
   gain: 32
   enable_auto_exposure: false
+  # Bringup accepts these four fixed driver topic names.
   left_image_topic: /camera/infra1/image_rect_raw
   right_image_topic: /camera/infra2/image_rect_raw
   left_info_topic: /camera/infra1/camera_info
@@ -21,7 +22,11 @@ imu:
   topic: /spr/imu
   frame_id: imu_link
   time_domain: host_ros
+  # Preflight checks the observed rate. Stock PX4 v1.16.0's 10 ms DDS output
+  # interval limits SensorCombined to about 100 Hz, below this rig's minimum.
+  # Firmware reference: git show d1f403e:docker/px4/README.md
   min_rate_hz: 200.0
+  # spr record passes this gap limit (seconds) to the bridge and to preflight.
   max_gap_s: 0.02
 agent:
   executable: "~/.local/opt/spr-microxrce-agent/2.4.3/bin/MicroXRCEAgent"

@@ -33,7 +33,6 @@ install(FILES src/conversion.hpp DESTINATION include/${PROJECT_NAME})
 ament_export_targets(export_px4_bridge_conversion HAS_LIBRARY_TARGET)
 ament_export_dependencies(px4_msgs)
 install(DIRECTORY config DESTINATION share/${PROJECT_NAME})
-install(FILES README.md DESTINATION share/${PROJECT_NAME})
 
 if(BUILD_TESTING)
   enable_testing()

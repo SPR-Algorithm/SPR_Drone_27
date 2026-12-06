@@ -1,4 +1,4 @@
-"""Rig is the only source of device, topic, stream and board settings."""
+"""Validate the bench rig and translate its settings into ROS parameters."""
 import copy
 import json
 import math

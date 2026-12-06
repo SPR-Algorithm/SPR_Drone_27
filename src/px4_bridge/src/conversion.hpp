@@ -51,6 +51,8 @@ struct TimeSyncState {
 
 // PX4 DDS already maps sample timestamps to agent time. Observe the opposite-
 // signed PX4-minus-agent offset for continuity; never apply it a second time.
+// https://github.com/PX4/PX4-Autopilot/blob/v1.16.0/Tools/msg/templates/ucdr/msg.h.em
+// https://github.com/PX4/PX4-Autopilot/blob/v1.16.0/src/lib/timesync/Timesync.cpp
 class TimeSyncGate {
 public:
   explicit TimeSyncGate(const TimeSyncConfig &config = {});
@@ -83,6 +85,7 @@ struct ImuSample {
 
 // Gyro and acceleration timestamps denote integration ends in PX4 v1.16.
 // Interpolate acceleration at gyro integration midpoints without extrapolation.
+// https://github.com/PX4/PX4-Autopilot/blob/v1.16.0/src/modules/sensors/voted_sensors_update.cpp
 class ImuAssembler {
 public:
   explicit ImuAssembler(double interpolation_max_gap_s = 0.02, double max_gap_s = 0.1);

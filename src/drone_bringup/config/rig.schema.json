@@ -21,6 +21,7 @@
       "minLength": 1
     },
     "camera": {
+      "description": "load_rig checks the four stereo topic names against the fixed D435i bindings after schema validation.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -42,17 +43,21 @@
       ],
       "properties": {
         "serial_no": {
+          "description": "Serial expected by the RealSense SDK when selecting this camera.",
           "type": "string",
           "pattern": "^[0-9]+$"
         },
         "profile": {
+          "description": "IR stream width x height (pixels) x rate (Hz). Calibrate and run VIO with the same image mode.",
           "type": "string",
           "pattern": "^[0-9]+x[0-9]+x[0-9]+$"
         },
         "stream_mode": {
+          "description": "The stereo model describes the pixel plane of the recorded rectified images.",
           "const": "rectified"
         },
         "driver_version": {
+          "description": "ROS realsense2_camera package version checked during camera recording preflight. The driver logs the build-time and loaded librealsense SDK versions in camera.log.",
           "type": "string",
           "minLength": 1
         },
@@ -84,6 +89,7 @@
           "pattern": "^/[^ ]+$"
         },
         "min_rate_hz": {
+          "description": "Minimum observed camera stream rate for this rig's preflight, in Hz.",
           "type": "number",
           "exclusiveMinimum": 0
         },
@@ -92,10 +98,12 @@
           "exclusiveMinimum": 0
         },
         "pair_tolerance_s": {
+          "description": "Maximum difference in seconds between left and right sample stamps when pairing frames.",
           "type": "number",
           "exclusiveMinimum": 0
         },
         "usb_serial_no": {
+          "description": "USB descriptor serial used by the sysfs link-speed check. It can differ from serial_no.",
           "type": "string",
           "pattern": "^[0-9]+$"
         }
@@ -127,6 +135,7 @@
           "const": "host_ros"
         },
         "min_rate_hz": {
+          "description": "Minimum adapted IMU rate for this rig's preflight and bridge diagnostics, in Hz.",
           "type": "number",
           "exclusiveMinimum": 0
         },
@@ -160,6 +169,7 @@
       }
     },
     "board": {
+      "description": "Count inner corners along columns and rows. square_m is the measured edge of one square in metres and sets the metric scale.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -196,6 +206,7 @@
       ],
       "properties": {
         "min_pairs": {
+          "description": "Minimum saved stereo pairs for a complete capture session. Capture continues until the operator finishes.",
           "type": "integer",
           "minimum": 30
         },
@@ -210,10 +221,12 @@
           "minimum": 0
         },
         "edge_margin": {
+          "description": "Minimum distance from detected corners to the image border in pixels.",
           "type": "number",
           "minimum": 0
         },
         "diversity_translation": {
+          "description": "Board pose translation threshold in metres, used with the rotation threshold for automatic saving.",
           "type": "number",
           "exclusiveMinimum": 0
         },

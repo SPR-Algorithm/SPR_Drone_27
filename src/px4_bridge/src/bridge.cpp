@@ -181,6 +181,8 @@ class Px4ImuBridge final : public rclcpp::Node {
     watchdog_ = create_wall_timer(std::chrono::milliseconds(50), [this]() { watchdog(); });
     diagnostic_timer_ = create_wall_timer(std::chrono::seconds(1), [this]() { publishDiagnostics(); });
     output_.header.frame_id = config_.imu_frame_id;
+    // SensorCombined supplies body rates and specific force, including gravity.
+    // sensor_msgs/Imu marks missing orientation with -1 and unknown variances with zeros.
     output_.orientation.w = 1.0;
     output_.orientation_covariance[0] = -1.0;
     output_.angular_velocity_covariance = gyro_covariance_;

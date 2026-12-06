@@ -97,7 +97,10 @@ Options parseOptions(int argc, char** argv) {
   for (int i = 1; i < argc; ++i) {
     const std::string option = argv[i];
     if (option == "--help" || option == "-h") {
-      std::cout << "Usage: calibrate --session DIRECTORY --output NEW_DIRECTORY [--verbose]\n";
+      std::cout << "Usage: calibrate --session DIRECTORY --output NEW_DIRECTORY [--verbose]\n"
+                << "Use the timestamped capture directory containing index.csv, meta.yaml, left/ and right/.\n"
+                << "The resulting camchain.yaml models the recorded image mode and resolution.\n"
+                << "Inspect held-out right-image prediction errors, baseline and coverage in report.yaml.\n";
       std::exit(0);
     } else if (option == "--verbose") {
       options.verbose = true;

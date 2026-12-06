@@ -157,6 +157,12 @@ def require_space(path, min_free_bytes):
 
 
 class Run:
+    """Own one session directory. Events and metrics accumulate during acquisition.
+
+    finish() persists the producer's outcome and evidence to manifest.yaml and
+    renders report.html, including the first recorded error for offline diagnosis.
+    """
+
     def __init__(self, root, mode, config, baseline):
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
         self.path = Path(root) / (stamp + "_" + uuid.uuid4().hex[:8])

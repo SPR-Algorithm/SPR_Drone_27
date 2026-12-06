@@ -1,3 +1,4 @@
+# Draft flight status. header.stamp is the producer's ROS status time.
 std_msgs/Header header
 uint8 IDLE=0
 uint8 TAKEOFF=1

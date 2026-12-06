@@ -1,13 +1,21 @@
 px4_bridge:
   ros__parameters:
+    # spr record loads this file first. The session's bridge_params.yaml then sets
+    # imu_topic, imu_frame_id, min_rate_hz and max_gap_s from the selected rig.
+    # It also forces input_time_domain=agent_synced and timestamp_source=integration_midpoint.
     sensor_topic: /fmu/out/sensor_combined
+    # Only DDS-source status qualifies. On stock PX4 v1.16.0, instance 0 can
+    # belong to MAVLink. The offline --raw-px4 reader expects this topic name.
     timesync_topic: /fmu/out/timesync_status
     imu_topic: /spr/imu
+    # Both recording and preflight subscribe to this exact name.
     diagnostics_topic: /spr/diagnostics
     imu_frame_id: imu_link
+    # Live capture expects PX4 UXRCE_DDS_SYNCT=1 and the Agent on the ROS host.
     input_time_domain: agent_synced
     timestamp_source: integration_midpoint
     sync_min_samples: 20
+    # Observable DDS budget (RTT/2 plus offset residual), in microseconds.
     sync_max_uncertainty_us: 1000.0
     sync_timeout_s: 2.5
     sync_max_offset_step_us: 1000.0
@@ -16,5 +24,6 @@ px4_bridge:
     max_gap_s: 0.1
     interpolation_max_gap_s: 0.02
     min_rate_hz: 200.0
+    # Per-axis variances in (rad/s)^2 and (m/s^2)^2. Three -1 entries select unknown covariance.
     gyro_variance: [-1.0, -1.0, -1.0]
     accel_variance: [-1.0, -1.0, -1.0]

@@ -725,6 +725,8 @@ class CaptureNode final : public rclcpp::Node {
       RCLCPP_WARN(get_logger(), "cannot save: no current stereo image pair");
       return;
     }
+    // This check requires per-eye frame IDs. A rectified RealSense right CameraInfo
+    // can reference the left projection frame and will be rejected here.
     if (!factory_left_valid_ || !factory_right_valid_ ||
         camera_info_left_.width != static_cast<uint32_t>(latest_left_gray_.cols) ||
         camera_info_left_.height != static_cast<uint32_t>(latest_left_gray_.rows) ||
@@ -981,7 +983,7 @@ class CaptureNode final : public rclcpp::Node {
     meta["diversity_rotation_deg"] = diversity_rotation_deg_;
     meta["auto_save"] = auto_save_;
     meta["session_start"] = session_start_;
-    meta["source"] = "derived_pngs; retain original rosbag2 for provenance";
+    meta["source"] = "derived_pngs; retain original rosbag2 for provenance if one was recorded";
     writeYaml(session_dir_ / "meta.yaml", meta);
   }
 
