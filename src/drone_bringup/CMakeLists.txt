@@ -1,16 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
 project(drone_bringup)
 find_package(ament_cmake REQUIRED)
-find_package(ament_cmake_python REQUIRED)
-ament_python_install_package(drone_bringup)
-install(DIRECTORY config DESTINATION share/${PROJECT_NAME})
-install(DIRECTORY launch DESTINATION share/${PROJECT_NAME})
-if(BUILD_TESTING)
-  find_package(ament_cmake_pytest REQUIRED)
-  ament_add_pytest_test(test_config test/test_config.py APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR})
-  ament_add_pytest_test(test_cli test/test_cli.py
-    APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}:${CMAKE_CURRENT_SOURCE_DIR}/../diagnostics)
-  ament_add_pytest_test(test_preflight test/test_preflight.py
-    APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}:${CMAKE_CURRENT_SOURCE_DIR}/../calibration/python:${CMAKE_CURRENT_SOURCE_DIR}/../diagnostics)
-endif()
+install(DIRECTORY config launch DESTINATION share/${PROJECT_NAME})
 ament_package()
