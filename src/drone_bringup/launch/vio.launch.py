@@ -20,6 +20,10 @@ def generate_launch_description():
             "config_path", default_value=config,
             description="OpenVINS estimator YAML with matching camera and IMU calibration files.",
         ),
+        DeclareLaunchArgument(
+            "rviz", default_value="false", choices=["true", "false"],
+            description="Open RViz2 with the stereo VIO displays.",
+        ),
         Node(
             package="realsense2_camera", executable="realsense2_camera_node",
             namespace="camera", name="camera", output="screen",
@@ -43,5 +47,12 @@ def generate_launch_description():
             namespace="ov_msckf", output="screen",
             parameters=[{"config_path": LaunchConfiguration("config_path")}],
             on_exit=Shutdown(reason="OpenVINS exited"),
+        ),
+        Node(
+            package="rviz2", executable="rviz2", name="rviz2",
+            condition=IfCondition(LaunchConfiguration("rviz")),
+            arguments=["-d", PathJoinSubstitution([
+                FindPackageShare("drone_bringup"), "config", "vio.rviz",
+            ])],
         ),
     ])
