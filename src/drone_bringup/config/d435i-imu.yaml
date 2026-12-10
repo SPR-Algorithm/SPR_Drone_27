@@ -1,0 +1,18 @@
+%YAML:1.0
+---
+# motion03-example-result/data-imu.yaml. The 199.93 Hz rate is from motion03.
+# Noise priors are from another D435i (https://github.com/ori-drs/allan_variance_ros#kalibr).
+imu0:
+  model: calibrated
+  rostopic: /camera/camera/imu
+  update_rate: 199.93
+  accelerometer_noise_density: 0.006308226052016165  # m/s^2/sqrt(Hz)
+  accelerometer_random_walk: 0.00011673723527962174  # m/s^3/sqrt(Hz)
+  gyroscope_noise_density: 0.00015198973532354657    # rad/s/sqrt(Hz)
+  gyroscope_random_walk: 2.664506559330434e-06      # rad/s^2/sqrt(Hz)
+  # Factory-corrected IMU samples. OpenVINS reads these matrices even with online IMU calibration disabled.
+  Tw: [[1,0,0], [0,1,0], [0,0,1]]
+  Ta: [[1,0,0], [0,1,0], [0,0,1]]
+  R_IMUtoACC: [[1,0,0], [0,1,0], [0,0,1]]
+  R_IMUtoGYRO: [[1,0,0], [0,1,0], [0,0,1]]
+  Tg: [[0,0,0], [0,0,0], [0,0,0]]

@@ -1,0 +1,75 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+Visualization Manager:
+  Global Options:
+    Fixed Frame: global
+    Background Color: 32; 36; 42
+    Frame Rate: 30
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Grid (1 m)
+      Enabled: true
+      Cell Size: 1
+      Plane Cell Count: 20
+      Color: 85; 92; 100
+    - Class: rviz_default_plugins/Path
+      Name: IMU trajectory
+      Enabled: true
+      Topic:
+        Value: /ov_msckf/pathimu
+      Buffer Length: 1
+      Line Style: Billboards
+      Line Width: 0.025
+      Color: 66; 210; 218
+    - Class: rviz_default_plugins/Odometry
+      Name: Current IMU pose
+      Enabled: true
+      Topic:
+        Value: /ov_msckf/odomimu
+      Keep: 1
+      Shape:
+        Value: Axes
+        Axes Length: 0.3
+        Axes Radius: 0.02
+      Covariance:
+        Value: false
+    - Class: rviz_default_plugins/PointCloud2
+      Name: MSCKF features
+      Enabled: true
+      Topic:
+        Value: /ov_msckf/points_msckf
+      Style: Points
+      Size (Pixels): 4
+      Position Transformer: XYZ
+      Color Transformer: FlatColor
+      Color: 252; 178; 70
+    - Class: rviz_default_plugins/Image
+      Name: Stereo feature tracks
+      Enabled: true
+      Topic:
+        Value: /ov_msckf/trackhist
+        Reliability Policy: Best Effort
+    - Class: rviz_default_plugins/Image
+      Name: Left infrared
+      Enabled: false
+      Topic:
+        Value: /camera/camera/infra1/image_rect_raw
+        Reliability Policy: Best Effort
+    - Class: rviz_default_plugins/Image
+      Name: Right infrared
+      Enabled: false
+      Topic:
+        Value: /camera/camera/infra2/image_rect_raw
+        Reliability Policy: Best Effort
+  Tools:
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Select
+    - Class: rviz_default_plugins/FocusCamera
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Target Frame: <Fixed Frame>
+      Distance: 8
+      Pitch: 0.65
+      Yaw: 0.78
