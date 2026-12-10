@@ -16,6 +16,10 @@ for workspace_build_arg in "$@"; do
 done
 export CMAKE_BUILD_PARALLEL_LEVEL=${CMAKE_BUILD_PARALLEL_LEVEL:-4}
 export MAKEFLAGS=${MAKEFLAGS:--j4}
+workspace_cmake_args=()
+if [[ "$ROS_DISTRO" == jazzy ]]; then
+  workspace_cmake_args+=("-DCMAKE_PROJECT_INCLUDE=$workspace_build_root/cmake/openvins_jazzy.cmake")
+fi
 exec colcon build --symlink-install --executor sequential "$@" \
   --cmake-args -DPython3_EXECUTABLE=/usr/bin/python3 \
-  -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+  -DCMAKE_EXPORT_COMPILE_COMMANDS=ON "${workspace_cmake_args[@]}"
