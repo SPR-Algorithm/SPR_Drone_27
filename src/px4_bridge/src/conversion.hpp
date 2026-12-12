@@ -18,7 +18,7 @@ namespace px4_bridge {
 using Vector3 = std::array<double, 3>;
 using Covariance = std::array<double, 9>;
 
-inline constexpr char kPx4MsgsRevision[] = "392e831c1f659429ca83902e66820d7094591410";
+inline constexpr char kPx4MsgsRevision[] = "18cbccedb6c304b180bca8e81a4a601758fc9de9";
 
 class SampleRejected : public std::runtime_error {
 public:
@@ -51,8 +51,8 @@ struct TimeSyncState {
 
 // PX4 DDS already maps sample timestamps to agent time. Observe the opposite-
 // signed PX4-minus-agent offset for continuity; never apply it a second time.
-// https://github.com/PX4/PX4-Autopilot/blob/v1.16.0/Tools/msg/templates/ucdr/msg.h.em
-// https://github.com/PX4/PX4-Autopilot/blob/v1.16.0/src/lib/timesync/Timesync.cpp
+// https://github.com/PX4/PX4-Autopilot/blob/v1.15.2/Tools/msg/templates/ucdr/msg.h.em
+// https://github.com/PX4/PX4-Autopilot/blob/v1.15.2/src/lib/timesync/Timesync.cpp
 class TimeSyncGate {
 public:
   explicit TimeSyncGate(const TimeSyncConfig &config = {});
@@ -83,9 +83,9 @@ struct ImuSample {
   int64_t interpolation_span_ns;
 };
 
-// Gyro and acceleration timestamps denote integration ends in PX4 v1.16.
+// Gyro and acceleration timestamps denote integration ends in PX4 v1.15.2.
 // Interpolate acceleration at gyro integration midpoints without extrapolation.
-// https://github.com/PX4/PX4-Autopilot/blob/v1.16.0/src/modules/sensors/voted_sensors_update.cpp
+// https://github.com/PX4/PX4-Autopilot/blob/v1.15.2/src/modules/sensors/voted_sensors_update.cpp
 class ImuAssembler {
 public:
   explicit ImuAssembler(double interpolation_max_gap_s = 0.02, double max_gap_s = 0.1);

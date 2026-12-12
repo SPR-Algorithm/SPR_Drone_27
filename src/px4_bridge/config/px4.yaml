@@ -1,8 +1,8 @@
 px4_bridge:
   ros__parameters:
     sensor_topic: /fmu/out/sensor_combined
-    # Only DDS-source status qualifies. On stock PX4 v1.16.0, instance 0 can
-    # belong to MAVLink. The offline --raw-px4 reader expects this topic name.
+    # Only DDS-source status qualifies. Instance 0 can belong to MAVLink.
+    # The offline --raw-px4 reader expects this topic name.
     timesync_topic: /fmu/out/timesync_status
     imu_topic: /spr/imu
     diagnostics_topic: /spr/diagnostics

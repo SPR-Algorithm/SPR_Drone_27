@@ -6,4 +6,4 @@ repositories:
   src/external/px4_msgs:
     type: git
     url: https://github.com/PX4/px4_msgs.git
-    version: 392e831c1f659429ca83902e66820d7094591410
+    version: 18cbccedb6c304b180bca8e81a4a601758fc9de9  # v1.15.2

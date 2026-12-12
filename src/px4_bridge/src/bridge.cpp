@@ -84,7 +84,7 @@ BridgeConfig readConfig(rclcpp::Node& node) {
       "accel_variance", {-1.0, -1.0, -1.0});
   if (time_domain != "agent_synced") {
     throw std::invalid_argument(
-        "PX4 1.16 UXRCE_DDS_SYNCT=1 required; input_time_domain=agent_synced");
+        "Set input_time_domain=agent_synced and enable UXRCE_DDS_SYNCT=1 on PX4");
   }
   if (timestamp_source != "integration_midpoint") {
     throw std::invalid_argument("timestamp_source must be integration_midpoint");
