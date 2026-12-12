@@ -1,0 +1,43 @@
+%YAML:1.0
+---
+# D435i rectified IR, 848x480. Intrinsics, distortion, stereo baseline and
+# time offsets come from the local calibration in data-camchain-imucam.yaml.
+# T_cam_imu maps IMU optical coordinates to camera optical coordinates
+# (x right, y down, z forward). Translations are in metres.
+cam0:
+  # Inverse of the nominal D435i depth (left IR) -> IMU transform in librealsense.
+  # https://github.com/realsenseai/librealsense/blob/v2.58.4/src/ds/ds-calib-parsers.cpp#L140-L146
+  T_cam_imu:
+    - [1.0, 0.0, 0.0,  0.00552]
+    - [0.0, 1.0, 0.0, -0.00510]
+    - [0.0, 0.0, 1.0, -0.01174]
+    - [0.0, 0.0, 0.0,  1.0]
+  cam_overlaps: [1]
+  camera_model: pinhole
+  distortion_coeffs: [0.0020776022198821012, -0.0032327773106478196, 0.00015599974872455757, 0.0007323579760286063]
+  distortion_model: radtan
+  intrinsics: [422.97221843802544, 423.05536790007875, 432.1761097104512, 240.7967050841514]
+  resolution: [848, 480]
+  rostopic: /camera/camera/infra1/image_rect_raw
+  # t_imu = t_cam + offset (seconds). OpenVINS uses cam0's offset for both eyes.
+  timeshift_cam_imu: 0.0014557339989794346
+cam1:
+  # T_cam1_imu = T_cn_cnm1 (left IR -> right IR) * cam0.T_cam_imu.
+  T_cam_imu:
+    - [0.9999999805988442, -5.647092595921363e-06, 0.00019690206534411854, -0.04454381329382969]
+    - [5.578232327724134e-06, 0.9999999388333949, 0.00034971715958161863, -0.005126141261817421]
+    - [-0.00019690402818547001, -0.0003497160544312349, 0.9999999194637401, -0.01198969971714445]
+    - [0.0, 0.0, 0.0, 1.0]
+  T_cn_cnm1:
+    - [0.9999999805988442, -5.647092595921363e-06, 0.00019690206534411854, -0.05006153035666041]
+    - [5.578232327724134e-06, 0.9999999388333949, 0.00034971715958161863, -2.2066686156067296e-05]
+    - [-0.00019690402818547001, -0.0003497160544312349, 0.9999999194637401, -0.00025039730428215174]
+    - [0.0, 0.0, 0.0, 1.0]
+  cam_overlaps: [0]
+  camera_model: pinhole
+  distortion_coeffs: [0.0017095975068153809, -0.0030697643663510393, 0.0002468387906581504, 0.0005545454550000807]
+  distortion_model: radtan
+  intrinsics: [422.9362608771164, 423.03197286614505, 432.7346233662479, 240.63157758563446]
+  resolution: [848, 480]
+  rostopic: /camera/camera/infra2/image_rect_raw
+  timeshift_cam_imu: 0.0027990601131555153

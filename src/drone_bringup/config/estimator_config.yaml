@@ -1,6 +1,6 @@
 %YAML:1.0
 ---
-# OpenVINS rs_d455 tracking defaults with fixed motion03 stereo calibration.
+# Adapted from OpenVINS rs_d455 with nominal D435i IMU-to-camera extrinsics.
 verbosity: "INFO"
 
 use_fej: true
@@ -90,4 +90,4 @@ up_aruco_chi2_multipler: 1
 use_mask: false
 
 relative_config_imu: "d435i-imu.yaml"
-relative_config_imucam: "data-camchain-imucam.yaml"
+relative_config_imucam: "d435i-nominal-imucam.yaml"
