@@ -19,7 +19,7 @@ source install/setup.bash
 
 ## D435i 双目 VIO
 
-连接标定时的 D435i 后，启动驱动和 OpenVINS。在另一个已加载工作区的终端订阅里程计。建议对准有纹理的场景，先静止数秒，再开始移动。估计器也启用了 OpenVINS 的运动初始化，适用于已经在运动的回放片段。
+连接 D435i 后，启动驱动和 OpenVINS。在另一个已加载工作区的终端订阅里程计。建议对准有纹理的场景，先静止数秒，再开始移动。估计器也启用了 OpenVINS 的运动初始化。
 
 ```bash
 ros2 launch drone_bringup vio.launch.py
@@ -35,12 +35,14 @@ ros2 topic echo /ov_msckf/odomimu --once
 
 | 输入 | 模式 |
 |---|---|
-| `/camera/camera/infra1/image_rect_raw`、`/camera/camera/infra2/image_rect_raw` | D435i 矫正红外双目，848 × 480，30 Hz，mono8 |
+| `/camera/camera/infra1/image_rect_raw`、`/camera/camera/infra2/image_rect_raw` | D435i 矫正红外双目，848 × 480，mono8。`vio.launch.py` 默认请求 60 Hz，回放时帧率以录包为准。 |
 | `/camera/camera/imu` | D435i 内置 IMU，将加速度插值到陀螺仪的 200 Hz 采样时间 |
 
-相机链来自 `motion03`，记录了双目内参、相机相对内置 IMU 的外参以及时间偏移。OpenVINS 对双目共用 cam0 的时间偏移（约 1.46 ms），文件中 cam1 的独立估计为 2.80 ms。IMU 噪声沿用此次 Kalibr 求解采用的另一台 D435i 的示例值。更换设备或使用 PX4 IMU 时，需通过 `config_path:=/绝对路径/estimator_config.yaml` 指定与该组合匹配的相机链、IMU 参数和话题。[VIO 配置](src/drone_bringup/config/estimator_config.yaml)
+默认试跑相机链使用 librealsense 的 D435i 机械标称外参。内置 IMU 光学系到左红外光学系的旋转为单位阵，平移为 `[5.52, -5.10, -11.74]` mm（x 右、y 下、z 前）。右目外参由该变换和本机的左目到右目变换复合得到。双目内参和畸变沿用本机 848 × 480 标定结果。[试跑相机链](src/drone_bringup/config/d435i-nominal-imucam.yaml) · [librealsense 标称值](https://github.com/realsenseai/librealsense/blob/v2.58.4/src/ds/ds-calib-parsers.cpp#L140-L146)
 
-在 Jazzy 上回放标定用的 `motion03` 前 28 秒，OpenVINS 完成初始化并发布里程计，但约 25 秒内估计位置偏移超过 500 m。当前配置仅用于验证数据接入，轨迹已出现明显发散，尚待独立数据和实机验证。
+时间偏移沿用 `motion03` 的估计。OpenVINS 两眼共用 cam0 的 `t_imu = t_cam + 1.46 ms`，文件中 cam1 的独立估计为 2.80 ms。IMU 噪声沿用另一台 D435i 的公开测量值。更换设备或使用 PX4 IMU 时，通过 `config_path:=/绝对路径/estimator_config.yaml` 指定匹配的相机链、IMU 参数和话题。[VIO 配置](src/drone_bringup/config/estimator_config.yaml) · [原始 Kalibr 相机链](src/drone_bringup/config/data-camchain-imucam.yaml) · [IMU 噪声来源](https://github.com/ori-drs/allan_variance_ros/blob/master/README.md#kalibr)
+
+在 Jazzy 上，可在 bag 的上级目录执行 `ros2 bag play motion03 --start-offset 16 --playback-duration 20` 复验短段。初始化后，在棋盘可见的共同时间段内，里程计换算到左目光心的首尾净位移为 12.8 cm，固定棋盘测得 13.1 cm。独立录包 `motion01` 第 10～30 秒的同类对照均约为 17.4 cm。从 `motion03` 第 0 秒快速运动时启动，前 28 秒回放中里程计仍漂移约 695 m。此配置用于离线和台架测试，实机精度待验证。
 
 ## 离线标定
 
