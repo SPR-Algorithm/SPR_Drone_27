@@ -35,7 +35,7 @@ ros2 topic echo /ov_msckf/odomimu --once
 
 | 输入 | 模式 |
 |---|---|
-| `/camera/camera/infra1/image_rect_raw`、`/camera/camera/infra2/image_rect_raw` | D435i 矫正红外双目，848 × 480，30 Hz，mono8 |
+| `/camera/camera/infra1/image_rect_raw`、`/camera/camera/infra2/image_rect_raw` | D435i 矫正红外双目，848 × 480，mono8。`vio.launch.py` 默认请求 60 Hz，回放时帧率以录包为准。 |
 | `/camera/camera/imu` | D435i 内置 IMU，将加速度插值到陀螺仪的 200 Hz 采样时间 |
 
 默认试跑相机链使用 librealsense 的 D435i 机械标称外参。内置 IMU 光学系到左红外光学系的旋转为单位阵，平移为 `[5.52, -5.10, -11.74]` mm（x 右、y 下、z 前）。右目外参由该变换和本机的左目到右目变换复合得到。双目内参和畸变沿用本机 848 × 480 标定结果。[试跑相机链](src/drone_bringup/config/d435i-nominal-imucam.yaml) · [librealsense 标称值](https://github.com/realsenseai/librealsense/blob/v2.58.4/src/ds/ds-calib-parsers.cpp#L140-L146)

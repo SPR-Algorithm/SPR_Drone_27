@@ -31,7 +31,7 @@ def generate_launch_description():
             parameters=[{
                 "enable_infra1": True, "enable_infra2": True,
                 "enable_depth": False, "enable_color": False,
-                "depth_module.infra_profile": "848x480x30",
+                "depth_module.infra_profile": "848x480x60",
                 "depth_module.infra1_format": "Y8", "depth_module.infra2_format": "Y8",
                 "infra1_qos": "DEFAULT", "infra2_qos": "DEFAULT",
                 "depth_module.emitter_enabled": 0,
