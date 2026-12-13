@@ -12,6 +12,9 @@ SPR_Drone_27 面向无 GNSS 的室内无人机导航。A0 交付由真实双目�
 | `px4_bridge` | 将 PX4 DDS 消息的单位、坐标与采样时间转换成标准 ROS IMU，发布桥接诊断。 |
 | `calibration` | 负责棋盘观测采集与离线标定。读取原始 PX4 bag 时复用桥接转换库。 |
 | `open_vins` | 上游 VIO 估计器。优先复用已有 ROS 2 节点、配置和输出，在项目侧按公共接口的语义进行必要适配。 |
+| `drone_localization` | A0 接口草案。将 OpenVINS 里程计适配为机体位姿和定位状态。 |
+| `drone_perception` | A3 接口草案。接收深度、相机信息和定位结果，与规划共享只读局部地图。 |
+| `drone_planning` | A3 接口草案。根据局部地图、定位和目标规划轨迹，输出轨迹与规划状态。 |
 | `drone_interfaces` | 定义项目自有消息类型。标准传感器和里程计使用 ROS 消息。 |
 | `diagnostics` | 保存一次运行的设备与配置来源、事件、指标和结果。 |
 
