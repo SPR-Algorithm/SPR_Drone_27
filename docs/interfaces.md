@@ -1,6 +1,8 @@
-# A0 跨模块接口
+# 跨模块接口
 
-D435i 试跑使用机内 IMU。PX4 桥接作为独立模块保留，飞控 IMU 与双目的整机 VIO 仍待接入。[模块职责与 A0 范围](../Project.md)
+[D435i 试跑](../README.md#d435i-双目-vio)使用相机内置 IMU，直接输出 OpenVINS 的 IMU 位姿和速度。`px4_bridge` 可独立提供飞控 IMU，双目与飞控 IMU 的整机 VIO 仍待接入。各模块所属阶段见[项目架构](../Project.md#模块职责与数据流)。
+
+## 现有采集、标定与定位接口
 
 | 接口或产物 | 生产者 → 消费者 | 对外约定与现状 |
 |---|---|---|
@@ -11,21 +13,30 @@ D435i 试跑使用机内 IMU。PX4 桥接作为独立模块保留，飞控 IMU �
 | `/spr/imu` · `sensor_msgs/Imu` | `px4_bridge` → 录包、离线联合标定，以及待接入的 OpenVINS | `imu_link` 为 FLU（x 前、y 左、z 上）。角速度 rad/s、比力 m/s²，姿态不可用。`header.stamp` 为陀螺积分中点的主机 ROS 时间。回放直接使用该时间戳。 |
 | `/spr/diagnostics` · `diagnostic_msgs/DiagnosticArray` | `px4_bridge` → 离线标定读取器 | 诊断表示 IMU 同步和有效输出的健康情况。时钟跳变、同步失效或输出中断会结束连续段。 |
 | 相机链文件 · `openvins_imucam.yaml` | `calibration` → OpenVINS 配置 | 候选相机模型、安装外参及残余时差，适用于采集时的设备和图像模式。换算遵循 `T_A_B` 将 B 中的点变换到 A，平移单位 m。估计器需另配 IMU 噪声。 |
-| 上游里程计 · `nav_msgs/Odometry` | OpenVINS `/ov_msckf/odomimu` → `drone_localization`（待接入） | 上游位姿为 `global` 下的 `imu`，速度在 `imu` 系表达。 |
-| `/spr/vio/odometry` · `nav_msgs/Odometry` | `drone_localization` → 感知、规划（草案） | 保留 IMU 采样时刻。位姿为局部 `odom` 下的 `base_link` 原点位置（m）与朝向。线速度（m/s）、角速度（rad/s）在 `base_link` 的 FLU 系表达。安装外参、协方差转换和动态 TF 待实现。 |
-| `/spr/vio/status` · [EstimatorStatus](../src/drone_interfaces/msg/EstimatorStatus.msg) | `drone_localization` → 感知、规划（草案） | 状态时间使用 ROS 时钟。定位可用性、重置计数及异常判据待实现。 |
+| `/ov_msckf/odomimu` · `nav_msgs/Odometry` | OpenVINS → 里程计订阅方 | 随 IMU 传播，时间戳取 IMU 采样时刻。位姿为 `global` 下的 `imu` 原点位置（m）和朝向。线速度（m/s）与角速度（rad/s）在 `imu` 系表达。 |
+| `/ov_msckf/poseimu` · `geometry_msgs/PoseWithCovarianceStamped` | OpenVINS → 观测工具 | 相机帧对应的 IMU 位姿，帧时间已换算到 IMU 时间轴。时间戳推进可用于观察处理进度，无法单独证明视觉跟踪有效。 |
 
 相机图像使用 reliable QoS，桥接 IMU 和诊断使用 best effort、volatile。采样时间的转换见[桥接转换接口](../src/px4_bridge/src/conversion.hpp)，时差符号和外参方向随[标定结果](../src/calibration/include/joint_io.hpp)导出。
 
-试跑的输入话题和启动命令见 [README](../README.md#d435i-双目-vio)。标定程序只订阅或读文件。飞行、任务和轨迹[消息](../src/drone_interfaces/msg)为后续阶段草案。
+## 公共定位接口草案
+
+[LocalizationNode](../src/drone_localization/include/drone_localization/localization_node.hpp) 目前只声明了 `/ov_msckf/odomimu` 输入和以下两个输出。三个导航包均未注册可运行节点。下表中的相对话题名供感知和规划共用，启动时的重映射尚未实现。
+
+| 拟发布话题 | 下游输入 | 类型和用途 |
+|---|---|---|
+| `/spr/vio/odometry` | `odometry` | `nav_msgs/Odometry`，保留原始 IMU 采样时刻。位姿描述 `odom` 下的 `base_link` 原点位置（m）和朝向，线速度（m/s）与角速度（rad/s）在 `base_link` 的 FLU 系表达。 |
+| `/spr/vio/status` | `estimator_status` | [EstimatorStatus](../src/drone_interfaces/msg/EstimatorStatus.msg)，描述定位可用性与重置。状态时间使用 ROS 时钟，与里程计采样时间分别记录。 |
+
+[OdometryAdapter](../src/drone_localization/include/drone_localization/odometry_adapter.hpp) 的转换方案待验证。拟以初始化时的机体参考点为 `odom` 原点，Z 轴向上，X 轴沿初始机头在水平面上的投影。需要根据所用 IMU 的安装外参转换位姿和速度，机体原点与 IMU 不重合时还需补偿旋转引起的线速度。协方差转换、动态 TF、失效判据与重置生效时刻待确定。
 
 ## 感知与规划接口草案
 
-三个新包仅编译 C++ 声明，尚未注册可运行节点或接入现有 launch。感知和规划的相对话题 `odometry`、`estimator_status` 拟分别映射到上述两个定位输出。
+[感知模块](../src/drone_perception/include/drone_perception/perception_node.hpp)拟按深度图采样时刻查询机体位姿。[规划模块](../src/drone_planning/include/drone_planning/planning_node.hpp)拟将机体系线速度旋转到 `odom`，使轨迹的位置、速度和加速度使用同一坐标系。地图快照和轨迹中的定位重置编号用于区分重置前后的数据。
 
 | 接口 | 生产者 → 消费者 | 约定 |
 |---|---|---|
 | `depth/image`、`depth/camera_info` | 深度源 → `drone_perception` | `sensor_msgs/Image` 与配套 `sensor_msgs/CameraInfo`，使用深度光学系和采样时刻。 |
-| [MapSnapshot](../src/drone_perception/include/drone_perception/map_snapshot.hpp) | `drone_perception` → `drone_planning` | 同进程只读地图，记录 `odom` 坐标系、最新深度采样时刻与定位重置计数。 |
+| [MapSnapshot](../src/drone_perception/include/drone_perception/map_snapshot.hpp) | `drone_perception` → `drone_planning` | 由 `snapshot()` 和 `setMap()` 在同一进程内传递只读地图，时间戳取最近融合的深度采样时刻。 |
 | `goal` | 目标发布方 → `drone_planning` | `geometry_msgs/PoseStamped`，目标位姿在 `odom` 中表达，位置单位 m。 |
-| `local_trajectory`、`planner_status` | `drone_planning` → 下游订阅方 | [LocalTrajectory](../src/drone_interfaces/msg/LocalTrajectory.msg) 使用 `odom` 和 ROS 起始时间，各点用相对时间。[PlannerStatus](../src/drone_interfaces/msg/PlannerStatus.msg) 描述规划状态。原有 `world` 单点参考草案保持不变。 |
+| `local_trajectory` | `drone_planning` → 轨迹订阅方 | [LocalTrajectory](../src/drone_interfaces/msg/LocalTrajectory.msg) 使用 `odom` 和 ROS 起始时间，[TrajectoryPoint](../src/drone_interfaces/msg/TrajectoryPoint.msg) 使用相对时间。原有 [TrajectorySetpoint](../src/drone_interfaces/msg/TrajectorySetpoint.msg) 单点参考草案仍使用 `world`。 |
+| `planner_status` | `drone_planning` → 状态订阅方 | [PlannerStatus](../src/drone_interfaces/msg/PlannerStatus.msg) 通过轨迹编号关联规划状态和失败原因。 |
