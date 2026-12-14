@@ -101,14 +101,10 @@ Covariance diagonalCovariance(const std::vector<double> &variance) {
 TimeSyncGate::TimeSyncGate(const TimeSyncConfig &config)
   : config_(config),
     timeout_ns_(secondsToNanoseconds(config.timeout_s, kInvalidTimeSyncConfig)),
-    holdover_ns_(secondsToNanoseconds(config.calibration_max_holdover_s, kInvalidTimeSyncConfig)),
+    holdover_ns_(secondsToNanoseconds(config.max_holdover_s, kInvalidTimeSyncConfig)),
     max_clock_step_ns_(secondsToNanoseconds(config.max_clock_step_s, kInvalidTimeSyncConfig)),
     max_age_ns_(secondsToNanoseconds(config.max_transport_age_s, kInvalidTimeSyncConfig)) {
-  if (config.policy != "strict" && config.policy != "calibration") {
-    throw std::invalid_argument("sync_policy must be strict or calibration");
-  }
-  if (config.min_samples < 1 || !positiveFinite(config.max_uncertainty_us) ||
-      !positiveFinite(config.max_offset_step_us)) {
+  if (config.min_samples < 1 || !positiveFinite(config.max_offset_step_us)) {
     throw std::invalid_argument(kInvalidTimeSyncConfig);
   }
   reset("waiting_for_dds_timesync");
@@ -121,9 +117,7 @@ const TimeSyncState &TimeSyncGate::state() const {
 void TimeSyncGate::reset(std::string reason) {
   ++state_.segment;
   state_.samples = 0;
-  state_.quality_samples = 0;
   state_.ready = false;
-  state_.publish_allowed = false;
   state_.reason = std::move(reason);
   state_.last_status_stamp_us.reset();
   state_.delta_offset_us.reset();
@@ -153,11 +147,12 @@ bool TimeSyncGate::tick(int64_t ros_ns, int64_t mono_ns) {
       reset("timesync_timeout");
     }
   }
-  if (config_.policy == "calibration" && last_filter_candidate_ns_ &&
+  // Repeated high-RTT retries can keep arriving while PX4's estimate ages.
+  if (last_filter_candidate_ns_ &&
       distance(mono_ns, *last_filter_candidate_ns_) > static_cast<uint64_t>(holdover_ns_)) {
     reset("timesync_filter_stale");
   }
-  return state_.publish_allowed;
+  return state_.ready;
 }
 
 bool TimeSyncGate::observe(const px4_msgs::msg::TimesyncStatus &status,
@@ -174,8 +169,8 @@ bool TimeSyncGate::observe(const px4_msgs::msg::TimesyncStatus &status,
   int64_t stamp_ns = 0;
   int64_t remote_ns = 0;
   int64_t boot_us = 0;
-  // DDS rewrites timestamp, but leaves remote_timestamp and offset fields alone.
-  // Check the uint64 wire timestamps before casting or multiplying by 1000.
+  // PX4 v1.16 ucdr rewrites timestamp only. Reconstruct boot time solely to
+  // detect a restart. Never add the DDS offset to the IMU sample.
   if (!microsecondsToNanoseconds(status.timestamp, stamp_ns) ||
       !microsecondsToNanoseconds(status.remote_timestamp, remote_ns) ||
       status.timestamp == 0 || status.remote_timestamp == 0 || status.estimated_offset >= 0 ||
@@ -198,23 +193,21 @@ bool TimeSyncGate::observe(const px4_msgs::msg::TimesyncStatus &status,
     reset("timesync_offset_out_of_range");
     return false;
   }
-  // RTT/2 assumes symmetric delay. This budget cannot measure true clock error.
+  // The delay and observation residual are diagnostics. Neither measures the
+  // camera-to-IMU clock error, even when the link is symmetric.
   state_.round_trip_time_us = status.round_trip_time;
   state_.offset_residual_us = residual_us;
   state_.uncertainty_us = status.round_trip_time / 2.0 + std::abs(static_cast<double>(residual_us));
-  const bool over_budget = *state_.uncertainty_us > config_.max_uncertainty_us;
-  const bool high_rtt = status.round_trip_time >= kPx4MaxRttUs;
-  state_.over_budget_count += over_budget;
-  state_.high_rtt_count += high_rtt;
+  state_.high_rtt = status.round_trip_time >= kPx4MaxRttUs;
+  state_.high_rtt_count += state_.high_rtt;
+
+  // Check changes in the mapping itself only within the same segment.
   state_.offset_step_us.reset();
-  if (state_.estimated_offset_us) {
-    // Both estimates are negative PX4-minus-agent values in the Unix time domain.
+  if (state_.last_status_stamp_us) {
     state_.offset_step_us = offset_us - *state_.estimated_offset_us;
   }
-  // Report adjacent estimates even during strict rejection. Only compare
-  // estimates from the same continuous segment for gating.
   state_.estimated_offset_us = offset_us;
-  if (state_.last_status_stamp_us && state_.offset_step_us &&
+  if (state_.offset_step_us &&
       std::abs(static_cast<double>(*state_.offset_step_us)) > config_.max_offset_step_us) {
     reset("timesync_offset_jump");
     return false;
@@ -223,17 +216,9 @@ bool TimeSyncGate::observe(const px4_msgs::msg::TimesyncStatus &status,
     reset("timesync_offset_inconsistent");
     return false;
   }
-  if (over_budget || high_rtt) {
-    state_.quality_samples = 0;
-    state_.reason = high_rtt ? "timesync_high_rtt" : "timesync_uncertainty_exceeded";
-    if (config_.policy == "strict") {
-      reset(state_.reason);
-      return false;
-    }
-  } else if (state_.quality_samples < std::numeric_limits<int64_t>::max()) {
-    ++state_.quality_samples;
-  }
-  if (!high_rtt) {
+
+  // Keep a continuous segment through isolated observations skipped by PX4.
+  if (!state_.high_rtt) {
     last_filter_candidate_ns_ = mono_ns;
   }
   if (!initial_offset_us_) {
@@ -256,14 +241,13 @@ bool TimeSyncGate::observe(const px4_msgs::msg::TimesyncStatus &status,
   if (state_.samples < std::numeric_limits<int64_t>::max()) {
     ++state_.samples;
   }
-  state_.ready = state_.quality_samples >= config_.min_samples;
-  state_.publish_allowed = state_.ready ||
-    (config_.policy == "calibration" && state_.samples >= config_.min_samples &&
-     last_filter_candidate_ns_.has_value());
-  if (!over_budget && !high_rtt) {
-    state_.reason = state_.ready ? "synchronized" : "timesync_converging";
+  state_.ready = state_.samples >= config_.min_samples && last_filter_candidate_ns_.has_value();
+  if (!last_filter_candidate_ns_) {
+    state_.reason = "waiting_for_dds_filter_sample";
+  } else {
+    state_.reason = state_.ready ? "dds_time_valid" : "checking_dds_continuity";
   }
-  return state_.publish_allowed;
+  return state_.ready;
 }
 
 int64_t TimeSyncGate::validateSample(int64_t stamp_ns, int64_t ros_ns, int64_t mono_ns) {
@@ -273,20 +257,12 @@ int64_t TimeSyncGate::validateSample(int64_t stamp_ns, int64_t ros_ns, int64_t m
   int64_t age_ns = 0;
   const long double lead_limit_ns = static_cast<long double>(mapped_lead_ns_) + max_clock_step_ns_;
   if (stamp_ns <= 0 || !checkedSubtract(ros_ns, stamp_ns, age_ns) ||
-      age_ns > max_age_ns_ || age_ns < -max_age_ns_ ||
-      (config_.policy == "calibration" && age_ns < -lead_limit_ns)) {
+      age_ns > max_age_ns_ || age_ns < -max_age_ns_ || age_ns < -lead_limit_ns) {
     reset("imu_wrong_time_domain_or_stale");
     throw SampleRejected(state_.reason);
   }
-  if (age_ns < -static_cast<long double>(config_.max_uncertainty_us) * 1000) {
+  if (age_ns < 0) {
     ++state_.future_sample_count;
-    if (config_.policy == "strict") {
-      reset("imu_wrong_time_domain_or_stale");
-      throw SampleRejected(state_.reason);
-    }
-    state_.ready = false;
-    state_.quality_samples = 0;
-    state_.reason = "imu_stamp_ahead_of_host";
   }
   return stamp_ns;
 }

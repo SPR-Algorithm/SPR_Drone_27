@@ -10,24 +10,24 @@ px4_bridge:
     # Live capture expects PX4 UXRCE_DDS_SYNCT=1 and the Agent on the ROS host.
     input_time_domain: agent_synced
     timestamp_source: integration_midpoint
-    # strict requires consecutive in-budget observations. calibration permits
-    # bench recording with WARN after the same DDS time-domain warmup.
-    sync_policy: strict
-    sync_min_samples: 20
-    # Observable DDS budget (RTT/2 plus offset residual), in microseconds.
-    sync_max_uncertainty_us: 1000.0
+    # Two consecutive DDS statuses establish forward progress of both clocks.
+    sync_min_samples: 2
+    # Maximum silence on timesync_status (s).
     sync_timeout_s: 2.5
-    # Calibration only: maximum seconds without an observation eligible for
-    # PX4 v1.16's offset filter. High-RTT retries can arrive in bursts.
-    calibration_max_holdover_s: 10.0
+    # Maximum time (s) since an observation eligible for PX4 v1.16's filter.
+    # At least one RTT < 10 ms is required before starting each segment.
+    sync_max_holdover_s: 10.0
+    # Discontinuity between adjacent estimated offsets (µs). Independent of
+    # the RTT, observation residual and camera-to-IMU synchronization accuracy.
     sync_max_offset_step_us: 1000.0
-    # ROS vs steady-clock step limit and calibration lead check slack (s).
+    # ROS vs steady-clock step limit and mapped timestamp lead margin (s).
     max_clock_step_s: 0.01
     # Absolute time-domain bound for mapped stamps vs ROS receipt (s).
     max_transport_age_s: 0.2
     max_gap_s: 0.1
     interpolation_max_gap_s: 0.02
-    min_rate_hz: 200.0
+    # Rate warning only, based on 198–200 Hz observed on TELEM2 at 921600 baud.
+    min_rate_hz: 198.0
     # Per-axis variances in (rad/s)^2 and (m/s^2)^2. Three -1 entries select unknown covariance.
     gyro_variance: [-1.0, -1.0, -1.0]
     accel_variance: [-1.0, -1.0, -1.0]

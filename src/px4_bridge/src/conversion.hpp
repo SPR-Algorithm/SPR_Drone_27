@@ -28,24 +28,22 @@ public:
 Vector3 frdToFlu(const Vector3 &vector);
 Covariance diagonalCovariance(const std::vector<double> &variance);
 
+/// @brief Limits for checking the continuity of the PX4 to Agent time mapping.
 struct TimeSyncConfig {
-  int64_t min_samples = 20;
-  double max_uncertainty_us = 1000.0;
+  int64_t min_samples = 2;
   double timeout_s = 2.5;
+  double max_holdover_s = 10.0;
   double max_offset_step_us = 1000.0;
   double max_clock_step_s = 0.01;
   double max_transport_age_s = 0.2;
-  std::string policy = "strict";
-  double calibration_max_holdover_s = 10.0;
 };
 
+/// @brief Current DDS time segment and the most recent timing diagnostics.
 struct TimeSyncState {
   uint64_t segment = 0;
   int64_t samples = 0;
-  int64_t quality_samples = 0;
-  // ready always means strict quality. Only calibration may publish without it.
+  /// Permits publishing in the Agent time domain. Clock accuracy remains unknown.
   bool ready = false;
-  bool publish_allowed = false;
   std::string reason;
   std::optional<int64_t> delta_offset_us;
   std::optional<int64_t> last_status_stamp_us;
@@ -55,35 +53,42 @@ struct TimeSyncState {
   std::optional<int64_t> offset_residual_us;
   std::optional<int64_t> round_trip_time_us;
   std::optional<double> uncertainty_us;
+  bool high_rtt = false;
   uint64_t high_rtt_count = 0;
-  uint64_t over_budget_count = 0;
   uint64_t future_sample_count = 0;
 };
 
-// PX4 DDS already maps sample timestamps to agent time. Observe the opposite-
-// signed PX4-minus-agent offset for continuity; never apply it a second time.
-// https://github.com/PX4/PX4-Autopilot/blob/v1.16.0/Tools/msg/templates/ucdr/msg.h.em
-// https://github.com/PX4/PX4-Autopilot/blob/v1.16.0/src/lib/timesync/Timesync.cpp
+/**
+ * @brief Check timestamps already mapped to Agent time by PX4 DDS.
+ *
+ * ros_ns is the host ROS clock. mono_ns is the steady clock used for timeouts.
+ * Every continuity failure starts a new segment and requires fresh DDS status.
+ */
 class TimeSyncGate {
 public:
   explicit TimeSyncGate(const TimeSyncConfig &config = {});
   const TimeSyncState &state() const;
   void reset(std::string reason);
-  // Both return permission to publish. A hard failure ends the segment.
+
+  /// Check for a clock jump or timeout even when the input streams are idle.
   bool tick(int64_t ros_ns, int64_t mono_ns);
+  /// @return Whether IMU samples may be published after this DDS observation.
   bool observe(const px4_msgs::msg::TimesyncStatus &status,
                int64_t ros_ns, int64_t mono_ns);
-  // Returns the unchanged gyro midpoint or throws SampleRejected.
+  /// Return the unchanged gyro midpoint in ns or throw SampleRejected.
   int64_t validateSample(int64_t stamp_ns, int64_t ros_ns, int64_t mono_ns);
 
 private:
+  // Time-domain limits
   TimeSyncConfig config_;
   int64_t timeout_ns_;
   int64_t holdover_ns_;
   int64_t max_clock_step_ns_;
   int64_t max_age_ns_;
-  int64_t mapped_lead_ns_ = 0;
+
+  // Host clocks and DDS history for this segment
   TimeSyncState state_;
+  int64_t mapped_lead_ns_ = 0;
   std::optional<int64_t> last_ros_ns_;
   std::optional<int64_t> last_mono_ns_;
   std::optional<int64_t> last_status_mono_ns_;
@@ -93,6 +98,7 @@ private:
   std::optional<int64_t> initial_offset_us_;
 };
 
+/// @brief FLU body rates (rad/s) and specific force (m/s²) at the gyro midpoint.
 struct ImuSample {
   int64_t timestamp_ns;
   Vector3 angular_velocity;
@@ -100,14 +106,15 @@ struct ImuSample {
   int64_t interpolation_span_ns;
 };
 
-// Gyro and acceleration timestamps denote integration ends in PX4 v1.16.0.
-// Interpolate acceleration at gyro integration midpoints without extrapolation.
-// https://github.com/PX4/PX4-Autopilot/blob/v1.16.0/src/modules/sensors/voted_sensors_update.cpp
+/// @brief Align PX4 specific force to gyro integration midpoints without extrapolation.
 class ImuAssembler {
 public:
   explicit ImuAssembler(double interpolation_max_gap_s = 0.02, double max_gap_s = 0.1);
+  /// Discard pending samples and interpolation history at segment boundaries.
   void reset();
+  /// PX4 v1.16 reports the integration end in µs. Preserve half-µs midpoints.
   static int64_t gyroMidpointNs(const px4_msgs::msg::SensorCombined &message);
+  /// @return All newly bracketed samples, possibly empty while awaiting acceleration.
   std::vector<ImuSample> add(const px4_msgs::msg::SensorCombined &message);
   uint64_t droppedUnbracketed() const;
   std::size_t pendingGyros() const;
@@ -115,10 +122,14 @@ public:
 
 private:
   using TimedVector = std::pair<int64_t, Vector3>;
+
+  // Interpolation buffers, keyed by integration midpoint in ns
   int64_t interpolation_max_gap_ns_;
   int64_t max_gap_ns_;
   std::deque<TimedVector> accels_;
   std::deque<TimedVector> gyros_;
+
+  // Sample continuity within the current segment
   std::optional<int64_t> last_input_ns_;
   std::optional<uint64_t> last_endpoint_us_;
   std::optional<int64_t> last_output_ns_;
