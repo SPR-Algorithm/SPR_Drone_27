@@ -1,0 +1,152 @@
+%YAML:1.0
+---
+# 2026-12-14 | D435i 双目红外 848x480 @ 30 Hz + MicoAir H743 V2 / PX4 1.16.0
+# 来源：d435i-kalibr/data/px4-motion02-trim-result/{data-imu,data-camchain-imucam}.yaml
+# 离线试跑配置。使用 vio.launch.py 的 config_path 加载，回放时设置 start_camera:=false。
+# 该次录制的相对时差约每分钟增加 7.3 ms。此处保留 Kalibr 固定值，未补偿漂移。
+# 使用其他录制或更换安装位置后，需复核同步及外参。
+verbosity: "INFO"
+
+use_fej: true
+integration: "rk4"
+use_stereo: true
+max_cameras: 2
+
+calib_cam_extrinsics: false
+calib_cam_intrinsics: false
+calib_cam_timeoffset: false
+calib_imu_intrinsics: false
+calib_imu_g_sensitivity: false
+
+max_clones: 11
+max_slam: 50
+max_slam_in_update: 25
+max_msckf_in_update: 40
+dt_slam_delay: 1
+
+gravity_mag: 9.81
+
+feat_rep_msckf: "GLOBAL_3D"
+feat_rep_slam: "ANCHORED_MSCKF_INVERSE_DEPTH"
+feat_rep_aruco: "ANCHORED_MSCKF_INVERSE_DEPTH"
+
+try_zupt: false
+zupt_chi2_multipler: 0
+zupt_max_velocity: 0.1
+zupt_noise_multiplier: 10
+zupt_max_disparity: 0.5
+zupt_only_at_beginning: false
+
+init_window_time: 2.0
+init_imu_thresh: 1.5
+init_max_disparity: 10.0
+init_max_features: 50
+
+init_dyn_use: true
+init_dyn_mle_opt_calib: false
+init_dyn_mle_max_iter: 50
+init_dyn_mle_max_time: 0.05
+init_dyn_mle_max_threads: 6
+init_dyn_num_pose: 6
+init_dyn_min_deg: 10.0
+
+init_dyn_inflation_ori: 10
+init_dyn_inflation_vel: 100
+init_dyn_inflation_bg: 10
+init_dyn_inflation_ba: 100
+init_dyn_min_rec_cond: 1e-12
+
+init_dyn_bias_g: [ 0.0, 0.0, 0.0 ]
+init_dyn_bias_a: [ 0.0, 0.0, 0.0 ]
+
+record_timing_information: false
+record_timing_filepath: "/tmp/traj_timing.txt"
+
+save_total_state: false
+filepath_est: "/tmp/ov_estimate.txt"
+filepath_std: "/tmp/ov_estimate_std.txt"
+filepath_gt: "/tmp/ov_groundtruth.txt"
+
+use_klt: true
+num_pts: 200
+fast_threshold: 15
+grid_x: 5
+grid_y: 5
+min_px_dist: 15
+knn_ratio: 0.70
+track_frequency: 31.0  # Hz，略高于双目 30 Hz，避免因帧间隔抖动跳帧。
+downsample_cameras: false
+num_opencv_threads: 4
+histogram_method: "HISTOGRAM"
+
+use_aruco: false
+num_aruco: 1024
+downsize_aruco: true
+
+up_msckf_sigma_px: 1
+up_msckf_chi2_multipler: 1
+up_slam_sigma_px: 1
+up_slam_chi2_multipler: 1
+up_aruco_sigma_px: 1
+up_aruco_chi2_multipler: 1
+
+use_mask: false
+
+# OpenVINS 通过相对路径分别读取 imu0 和 cam0/cam1。两项均指向本文件，改名时一并更新。
+relative_config_imu: "vio-d435i-px4-2026-12-14.yaml"
+relative_config_imucam: "vio-d435i-px4-2026-12-14.yaml"
+
+# /spr/imu 已由 px4_bridge 转为 imu_link（FLU，前、左、上），时间戳为陀螺积分中点。
+# 频率取自裁剪包，四项噪声沿用 BMI088 试跑值，尚未做本机静置标定。
+imu0:
+  model: calibrated
+  rostopic: /spr/imu
+  update_rate: 196.56  # Hz
+  accelerometer_noise_density: 0.00225553  # m/s^2/sqrt(Hz)
+  accelerometer_random_walk: 0.00019955  # m/s^3/sqrt(Hz)
+  gyroscope_noise_density: 0.00024435  # rad/s/sqrt(Hz)
+  gyroscope_random_walk: 1.971e-05  # rad/s^2/sqrt(Hz)
+  # 对已校正的飞控 IMU 数据不再施加额外内参、轴旋转或重力敏感度修正。
+  Tw: [[1,0,0], [0,1,0], [0,0,1]]
+  Ta: [[1,0,0], [0,1,0], [0,0,1]]
+  R_IMUtoACC: [[1,0,0], [0,1,0], [0,0,1]]
+  R_IMUtoGYRO: [[1,0,0], [0,1,0], [0,0,1]]
+  Tg: [[0,0,0], [0,0,0], [0,0,0]]
+
+# T_cam_imu 将 imu_link 中的点变换到相机光学系（右、下、前），平移单位 m。
+# T_cn_cnm1 从左目到右目。t_imu = t_cam + timeshift_cam_imu，单位 s。
+# 当前 OpenVINS 双目共用 cam0 的 +8.524 ms，保留 cam1 标定值供核对。
+cam0:
+  T_cam_imu:
+    - [-0.0819501038736207, -0.9965640313964186, 0.012012984725753184, 0.023405751534890284]
+    - [-0.15499825822938723, 0.0008371994936732241, -0.9879143885189972, 0.009140154295191195]
+    - [0.9845098884322895, -0.08282167846600424, -0.15453429766597063, -0.047291297813005194]
+    - [0.0, 0.0, 0.0, 1.0]
+  cam_overlaps: [1]
+  camera_model: pinhole
+  distortion_coeffs: [0.0020776022198821012, -0.0032327773106478196, 0.00015599974872455757, 0.0007323579760286063]
+  distortion_model: radtan
+  intrinsics: [422.97221843802544, 423.05536790007875, 432.1761097104512, 240.7967050841514]
+  resolution: [848, 480]
+  rostopic: /camera/camera/infra1/image_rect_raw
+  timeshift_cam_imu: 0.008524379898158768
+
+cam1:
+  T_cam_imu:
+    - [-0.08175537496379345, -0.9965803245492119, 0.011988135214339057, -0.026665142645378608]
+    - [-0.15465440588362578, 0.0008026762146232103, -0.987968304376045, 0.009101679034338684]
+    - [0.9845801508284191, -0.08262573710583299, -0.15419116110337047, -0.04754949645407999]
+    - [0.0, 0.0, 0.0, 1.0]
+  T_cn_cnm1:
+    - [0.9999999805988442, -5.647092595921363e-06, 0.00019690206534411854, -0.05006153035666041]
+    - [5.578232327724134e-06, 0.9999999388333949, 0.00034971715958161863, -2.2066686156067296e-05]
+    - [-0.00019690402818547001, -0.0003497160544312349, 0.9999999194637401, -0.00025039730428215174]
+    - [0.0, 0.0, 0.0, 1.0]
+  cam_overlaps: [0]
+  camera_model: pinhole
+  distortion_coeffs: [0.0017095975068153809, -0.0030697643663510393, 0.0002468387906581504, 0.0005545454550000807]
+  distortion_model: radtan
+  intrinsics: [422.9362608771164, 423.03197286614505, 432.7346233662479, 240.63157758563446]
+  resolution: [848, 480]
+  rostopic: /camera/camera/infra2/image_rect_raw
+  timeshift_cam_imu: 0.008539285480886593
