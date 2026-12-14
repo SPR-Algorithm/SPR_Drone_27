@@ -24,9 +24,11 @@
 
 诊断项 `px4_bridge/imu` 约每秒更新，另报告状态变化。参数见 [px4.yaml](../src/px4_bridge/config/px4.yaml)。
 
-- `sync_policy` 默认为 `strict`，须连续 20 条 DDS 观测通过预算检查。超限即停发并重新预热。`calibration` 用 20 条时间域有效的观测预热，至少一条近期观测须符合 PX4 滤波的 RTT 要求。单次超预算或高 RTT 保留插值历史并告警。仅 `publish_allowed=True` 表示门控允许出流，还需确认实际输出。`sync_ready=True` 始终要求连续通过严格检查。`calibration_only` 为 WARN。
-- `round_trip_time_us` 是对时往返耗时。`estimated_offset_us` 为 PX4 减主机，`offset_step_us` 为相邻估计之差，`offset_residual_us` 为观测减估计。`sync_uncertainty_us` 是半 RTT 加残差绝对值的预算指标，无法直接量出同步误差。`high_rtt_count` 与 `sync_over_budget_count` 可重叠。PX4 v1.16 [对时滤波](https://github.com/PX4/PX4-Autopilot/blob/v1.16.0/src/lib/timesync/Timesync.hpp)跳过 RTT ≥ 10 ms 的观测。标定模式默认 10 s 未见可用观测也会停发，防止重试包持续维持旧映射。
-- `sample_age_us` 是主机收到输入时的 ROS 时间减陀螺中点，包含时差、传输和排队。超出严格预算的提前量计入 `future_sample_count`，严格模式停发。标定模式允许的提前量受最近对时状态的 `max(0, timestamp − remote_timestamp)` 加主机跳变余量以及绝对时域上限双重限制。这些量只用于检查，不修正采样时间。
+- Kalibr 和 OpenVINS 共享同一条 IMU 流。默认检查两条连续的 DDS 状态，确认映射时间、Agent 应答时间和推算的飞控启动后时间均前进。每段至少要有一条 RTT < 10 ms 的观测。
+- `publish_allowed=True` 表示时间域允许发布，实际输出看 `output_count` 和 `rate_hz`。兼容字段 `sync_ready=True` 表示允许发布且当前无时间告警。出现告警时 `sync_ready=False`，具体原因见 `sync_state`。这两个标志都不能证明相机与 IMU 的同步精度。
+- `round_trip_time_us` 为对时往返耗时。PX4 v1.16 [对时滤波](https://github.com/PX4/PX4-Autopilot/blob/v1.16.0/src/lib/timesync/Timesync.hpp)跳过 RTT ≥ 10 ms 的观测。桥接记录 `high_rtt` 和 `high_rtt_count`，保留插值历史。默认连续 2.5 s 无 DDS 状态或超过 10 s 未见符合 RTT 条件的观测会停发。
+- `estimated_offset_us` 为 PX4 减主机，`offset_step_us` 为段内相邻估计之差，`offset_residual_us` 为观测减估计。相邻估计跳变会影响整段时间映射。残差绝对值大于半 RTT 时提示检查时差。`sync_uncertainty_us = RTT / 2 + |offset_residual_us|` 仅用于诊断，不能量出实际同步误差。
+- `sample_age_us` 是接收时的 ROS 时间减陀螺中点，包含时差、传输和排队。通过时间检查的负值计入 `future_sample_count`。允许的提前量同时受最近 DDS 状态的 `max(0, timestamp − remote_timestamp)` 加主机跳变余量以及绝对时域上限约束。桥接对高 RTT、样本提前或偏移残差异常报告 WARN，保持原始采样时间。
 - 非 DDS、失联、时间倒退、飞控重启、偏移跳变、残差绝对值超过 100 ms、主机时钟跳变或 IMU 长中断均结束当前 `segment_id`，清空插值历史并重新预热。不要跨段标定。回看 `sync_state`、`event_type`、`last_rejection` 及分原因的 `dropped_*`。
 - `input_rate_hz` 和 `rate_hz` 是单调时钟统计的输入与发布频率。累计 `received_count = output_count + dropped_count + pending_gyros`，包括预热和丢弃的未配对陀螺。上游缺帧不能从该等式推断。`max_stamp_gap_ns` 是进程内相邻输出采样时间的最大间隔，`timestamp_anomaly_count` 统计时间、积分时长和传感器时差异常导致的拒收。
 

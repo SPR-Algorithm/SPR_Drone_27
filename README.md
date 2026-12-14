@@ -52,7 +52,7 @@ ros2 topic echo /ov_msckf/odomimu --once
 
 ## PX4 飞控 IMU
 
-[只读桥接与 Kalibr 采集](src/px4_bridge/README.md)使用 PX4 v1.16.0、Micro XRCE-DDS 和外部 d435i-kalibr。默认 `strict` 按同步质量决定是否发布 `/spr/imu`。台架可显式选择 `calibration`，允许带告警采集。录制前查看[时间与诊断](docs/interfaces.md#飞控-imu-时间与诊断)。两种模式均保留飞控测量时间和原始比力。
+[只读桥接与 Kalibr 采集](src/px4_bridge/README.md)使用 PX4 v1.16.0、Micro XRCE-DDS 和外部 d435i-kalibr。标定和 OpenVINS 共用 `/spr/imu`，保留飞控测量时间与原始比力。桥接检查 DDS 时间域和数据连续性，录制前查看[时间与诊断](docs/interfaces.md#飞控-imu-时间与诊断)。相机与 IMU 的同步精度需另行验证。
 
 ## 定位、感知与规划接口
 

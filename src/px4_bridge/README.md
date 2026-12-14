@@ -20,15 +20,14 @@ export ROS_DOMAIN_ID=0
 MicroXRCEAgent serial --dev /dev/serial/by-id/usb-1a86_USB_Serial-if00-port0 -b 921600
 ```
 
-2. 在已加载工作区的终端启动桥接。下例用于台架录制。正式 VIO 去掉最后的 `-p sync_policy:=calibration`，使用[配置文件](config/px4.yaml)默认的 `strict`。切换模式须重启节点，同一输出话题只能运行一个桥接实例。
+2. 在已加载工作区的终端启动桥接。Kalibr 采集与 OpenVINS 使用同一份[配置](config/px4.yaml)和同一个桥接实例。旧启动命令请移除 `sync_policy` 参数。
 
 ```bash
 ros2 run px4_bridge px4_bridge --ros-args \
-  --params-file "$(ros2 pkg prefix --share px4_bridge)/config/px4.yaml" \
-  -p sync_policy:=calibration
+  --params-file "$(ros2 pkg prefix --share px4_bridge)/config/px4.yaml"
 ```
 
-3. 在另一终端检查[接口和诊断](../../docs/interfaces.md#飞控-imu-时间与诊断)。等 `publish_allowed=True`、`rate_hz` 接近 `input_rate_hz` 且输出连续后录制。见到 `calibration_only` 时仍须评估时间漂移。
+3. 在另一终端检查[接口和诊断](../../docs/interfaces.md#飞控-imu-时间与诊断)。等 `publish_allowed=True`、`rate_hz` 接近 `input_rate_hz` 且输出连续后录制。录制期间检查 `segment_id` 是否稳定、丢弃计数是否增加，以及偏移残差和样本提前量是否持续变化。
 
 ```bash
 source /opt/ros/jazzy/setup.bash
@@ -36,6 +35,14 @@ source ~/RM/SPR_Drone_27/install/setup.bash
 export ROS_DOMAIN_ID=0
 ros2 topic echo /spr/diagnostics diagnostic_msgs/msg/DiagnosticArray --qos-reliability best_effort
 ```
+
+## 如何判断时间质量
+
+2026-12-14 在 MicoAir H743 V2、TELEM2 921600 和 D435i 双目同时运行的台架上，约 77 s 内输入与输出均为 196.50 Hz，低于 198 Hz 的频率告警线。共同区间内 15,125 个陀螺中点全部匹配，最大间隔 15.046 ms。比较输入与输出可区分上游采样间隔变化和桥接丢弃。
+
+该段 116 次 DDS 对时的最小 RTT 为 3.628 ms，单是半 RTT 就超过旧的 1 ms 预算。桥接只报告这个估算量。配置中的 `sync_max_offset_step_us` 单独保护时间映射的突变，比较相邻两次**估计偏移**，本段最大变化 354 µs。保留的 1,000 µs 跳变保护独立于链路 RTT。
+
+该段的偏移观测残差中位数为 37.57 ms，独立订阅端看到 IMU 时间戳领先接收时间的中位数为 27.45 ms。两者都无法直接给出相机与 IMU 的时差。即使输出连续，出现这类告警也要检查不同运动段估计的时差能否复现，避免用单个常量掩盖漂移。
 
 ## D435i 与 Kalibr
 
@@ -66,7 +73,7 @@ cp -n config/px4-imu.yaml data/px4-imu.yaml
 
 检查 Kalibr 残差和独立运动段的时差一致性。常量时间偏移无法修复时变漂移。后续 OpenVINS 需使用匹配的相机链、飞控噪声及 `imu0.rostopic: /spr/imu`，保持 `T_cam_imu` 从 FLU 的 imu_link 到相机、`t_imu = t_cam + timeshift_cam_imu`（秒）。默认 D435i 试跑配置仍使用内置 IMU。
 
-在严格模式持续就绪、30 Hz 相机已单独运行且完成配置后，可在加载工作区的终端启动 OpenVINS。将路径换为实测配置，避免默认 launch 再启一个 60 Hz 相机。
+完成配置、验证时间偏移稳定性并确认 30 Hz 相机和桥接持续出流后，可在加载工作区的终端启动 OpenVINS。将路径换为实测配置，避免默认 launch 再启一个 60 Hz 相机。
 
 ```bash
 ros2 launch drone_bringup vio.launch.py start_camera:=false \
