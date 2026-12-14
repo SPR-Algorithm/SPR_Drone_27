@@ -6,6 +6,9 @@
   <buildtool_depend>ament_cmake</buildtool_depend>
   <exec_depend>launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>
+  <exec_depend>px4_bridge</exec_depend>
+  <exec_depend>ros2topic</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
   <exec_depend>realsense2_camera</exec_depend>
   <exec_depend>ov_msckf</exec_depend>
   <exec_depend>rviz2</exec_depend>

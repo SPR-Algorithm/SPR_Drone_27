@@ -1,6 +1,6 @@
 # 跨模块接口
 
-[D435i 试跑](../README.md#d435i-双目-vio)使用相机内置 IMU，直接输出 OpenVINS 的 IMU 位姿和速度。`px4_bridge` 可独立提供飞控 IMU，双目与飞控 IMU 的整机 VIO 仍待接入。各模块所属阶段见[项目架构](../Project.md#模块职责与数据流)。
+OpenVINS 可使用 [D435i 内置 IMU](../README.md#d435i-双目-vio) 或 [PX4 飞控 IMU](../README.md#px4-飞控-imu) 试跑。两者使用不同的相机链和 IMU 配置，均输出所选 IMU 的位姿和速度。各模块所属阶段见[项目架构](../Project.md#模块职责与数据流)。
 
 ## 现有采集、标定与定位接口
 
@@ -10,7 +10,7 @@
 | 左、右相机信息 · `sensor_msgs/CameraInfo` | RealSense 驱动 → 采集、录包 | 与各眼图像模式、分辨率、投影模型配套。驱动的右目投影可引用左光学系。现有采集器要求同侧图像与 CameraInfo 同名 frame，遇到这种组合会拒存。 |
 | `/camera/camera/imu` · `sensor_msgs/Imu` | RealSense 驱动 → OpenVINS | D435i 联合 IMU，角速度 rad/s、比力 m/s²，加速度线性插值到陀螺仪采样时刻。与相机链使用同一 IMU 参考系。 |
 | `/fmu/out/sensor_combined`、`/fmu/out/timesync_status` | PX4 经 DDS Agent → `px4_bridge`、录包及可选的原始 bag 读取路径 | `px4_msgs/SensorCombined` 提供飞控 FRD 角速度与比力，`px4_msgs/TimesyncStatus` 提供 DDS 对时观测。 |
-| `/spr/imu` · `sensor_msgs/Imu` | `px4_bridge` → 录包、离线联合标定，以及待接入的 OpenVINS | `imu_link` 为 FLU（x 前、y 左、z 上）。角速度 rad/s、比力 m/s²，姿态不可用。`header.stamp` 为陀螺积分中点的主机 ROS 时间。回放直接使用该时间戳。 |
+| `/spr/imu` · `sensor_msgs/Imu` | `px4_bridge` → OpenVINS、录包、离线联合标定 | `imu_link` 为 FLU（x 前、y 左、z 上）。角速度 rad/s、比力 m/s²，姿态不可用。`header.stamp` 为陀螺积分中点的主机 ROS 时间。回放直接使用该时间戳。 |
 | `/spr/diagnostics` · `diagnostic_msgs/DiagnosticArray` | `px4_bridge` → 离线标定读取器 | 诊断表示 IMU 同步和有效输出的健康情况。时钟跳变、同步失效或输出中断会结束连续段。 |
 | 相机链文件 · `openvins_imucam.yaml` | `calibration` → OpenVINS 配置 | 候选相机模型、安装外参及残余时差，适用于采集时的设备和图像模式。换算遵循 `T_A_B` 将 B 中的点变换到 A，平移单位 m。估计器需另配 IMU 噪声。 |
 | `/ov_msckf/odomimu` · `nav_msgs/Odometry` | OpenVINS → 里程计订阅方 | 随 IMU 传播，时间戳取 IMU 采样时刻。位姿为 `global` 下的 `imu` 原点位置（m）和朝向。线速度（m/s）与角速度（rad/s）在 `imu` 系表达。 |

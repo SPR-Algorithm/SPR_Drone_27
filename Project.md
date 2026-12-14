@@ -8,7 +8,7 @@ SPR_Drone_27 面向无 GNSS 的室内无人机导航。A0 交付由真实双目�
 
 | 模块 | 职责与依赖 |
 |---|---|
-| `drone_bringup` | 提供 D435i 双目、内置 IMU 和 OpenVINS 的试跑 launch，支持已有驱动和 bag 回放。 |
+| `drone_bringup` | 提供 D435i 双目分别搭配内置 IMU 或 PX4 飞控 IMU 的 OpenVINS 试跑入口，支持已有驱动和 bag 回放。 |
 | `px4_bridge` | 将 PX4 DDS 消息的单位、坐标与采样时间转换成标准 ROS IMU，发布桥接诊断。 |
 | `calibration` | 负责棋盘观测采集与离线标定。读取原始 PX4 bag 时复用桥接转换库。 |
 | `open_vins` | 上游 VIO 估计器。优先复用已有 ROS 2 节点、配置和输出，在项目侧按公共接口的语义进行必要适配。 |
@@ -28,7 +28,7 @@ SPR_Drone_27 面向无 GNSS 的室内无人机导航。A0 交付由真实双目�
 
 ### REQ-A0-001：双目相机采集
 
-连续获取有效左右 IR 图像、采样时间戳及配套相机信息。开发设备的工作模式由 [VIO launch](src/drone_bringup/launch/vio.launch.py)给出。最终硬件使用原始或矫正图像、对应的模型及工作模式，随实际接口和可用带宽确认。
+连续获取有效左右 IR 图像、采样时间戳及配套相机信息。开发设备的工作模式见[内置 IMU 启动文件](src/drone_bringup/launch/vio.launch.py)和[飞控 IMU 启动文件](src/drone_bringup/launch/vio_px4.launch.py)。最终硬件使用原始或矫正图像、对应的模型及工作模式，随实际接口和可用带宽确认。
 
 ### REQ-A0-002：PX4 IMU 与 DDS 接入
 

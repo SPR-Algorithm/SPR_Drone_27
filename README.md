@@ -1,6 +1,6 @@
 # SPR_Drone_27
 
-面向 RoboMaster 无人机的 ROS 2 视觉惯性定位（VIO）与导航项目。当前可用 D435i 双目红外图像和内置 IMU 试跑 OpenVINS。A0 的目标是接入 PX4 飞控 IMU，输出机体位姿和定位状态。
+面向 RoboMaster 无人机的 ROS 2 视觉惯性定位（VIO）与导航项目。D435i 双目红外可搭配内置 IMU 或 PX4 飞控 IMU 试跑 OpenVINS。A0 的目标是输出机体位姿和定位状态。
 
 [需求与架构](Project.md) · [跨模块接口](docs/interfaces.md) · [协作规则](AGENTS.md)
 
@@ -52,7 +52,13 @@ ros2 topic echo /ov_msckf/odomimu --once
 
 ## PX4 飞控 IMU
 
-[只读桥接与 Kalibr 采集](src/px4_bridge/README.md)使用 PX4 v1.16.0、Micro XRCE-DDS 和外部 d435i-kalibr。标定和 OpenVINS 共用 `/spr/imu`，保留飞控测量时间与原始比力。桥接检查 DDS 时间域和数据连续性，录制前查看[时间与诊断](docs/interfaces.md#飞控-imu-时间与诊断)。相机与 IMU 的同步精度需另行验证。
+[vio_px4.launch.py](src/drone_bringup/launch/vio_px4.launch.py) 默认启动串口 MicroXRCEAgent、`px4_bridge`、848 × 480 @ 30 Hz 红外双目，收到首条 `/spr/imu` 后启动 OpenVINS。相机内置 IMU 关闭。**2026-12-14 试跑配置在台架上出现过明显位置发散，仅用于调试。**
+
+```bash
+ros2 launch drone_bringup vio_px4.launch.py rviz:=true
+```
+
+已有 Agent 时加 `start_agent:=false`。回放双目与 `/spr/imu` 时加 `start_camera:=false start_px4_bridge:=false`，同时跳过 Agent。详见[串口、桥接与 Kalibr 采集](src/px4_bridge/README.md)和[时间诊断](docs/interfaces.md#飞控-imu-时间与诊断)。
 
 ## 定位、感知与规划接口
 

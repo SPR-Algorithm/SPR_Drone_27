@@ -73,9 +73,14 @@ cp -n config/px4-imu.yaml data/px4-imu.yaml
 
 检查 Kalibr 残差和独立运动段的时差一致性。常量时间偏移无法修复时变漂移。后续 OpenVINS 需使用匹配的相机链、飞控噪声及 `imu0.rostopic: /spr/imu`，保持 `T_cam_imu` 从 FLU 的 imu_link 到相机、`t_imu = t_cam + timeshift_cam_imu`（秒）。默认 D435i 试跑配置仍使用内置 IMU。
 
-完成配置、验证时间偏移稳定性并确认 30 Hz 相机和桥接持续出流后，可在加载工作区的终端启动 OpenVINS。将路径换为实测配置，避免默认 launch 再启一个 60 Hz 相机。
+## OpenVINS 台架试跑
+
+在已加载工作区、安装了 `MicroXRCEAgent` 且 TELEM2 串口空闲时，用以下命令一次启动 Agent、桥接、30 Hz 双目和 OpenVINS。默认设备与波特率同上，可用 `serial_port` 和 `baud_rate` 指定。默认加载[飞控 IMU 试跑配置](../drone_bringup/config/vio-d435i-px4-2026-12-14.yaml)，支持 `config_path` 覆盖。
 
 ```bash
-ros2 launch drone_bringup vio.launch.py start_camera:=false \
-  config_path:=/absolute/path/to/estimator_config.yaml
+ros2 launch drone_bringup vio_px4.launch.py
 ```
+
+已有 Agent 时加 `start_agent:=false`，已有桥接时加 `start_px4_bridge:=false` 跳过桥接和 Agent。已有匹配的双目驱动时加 `start_camera:=false`。不要在同一 ROS 域内重复启动同一数据源。
+
+实时启动时，桥接收到有效 DDS 对时并发布首条 IMU 后才启动估计器。等待时检查 `/spr/diagnostics`。试跑配置保留固定时差与暂用噪声参数，台架上曾出现位置发散。时间漂移、外参及估计精度仍需独立验证，当前输出不适合飞控融合或控制。
