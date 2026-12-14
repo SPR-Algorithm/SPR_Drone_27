@@ -50,6 +50,10 @@ ros2 topic echo /ov_msckf/odomimu --once
 
 默认[相机链](src/drone_bringup/config/d435i-nominal-imucam.yaml)使用 D435i 标称外参和本机标定结果。[IMU 噪声](src/drone_bringup/config/d435i-imu.yaml)来自另一台 D435i。更换设备或改用 PX4 IMU 时，用 `config_path:=/绝对路径/estimator_config.yaml` 指定与相机链、IMU 和话题匹配的 [VIO 配置](src/drone_bringup/config/estimator_config.yaml)。
 
+## PX4 飞控 IMU
+
+[只读桥接与 Kalibr 采集](src/px4_bridge/README.md)使用 PX4 v1.16.0、Micro XRCE-DDS 和外部 d435i-kalibr。默认 `strict` 按同步质量决定是否发布 `/spr/imu`。台架可显式选择 `calibration`，允许带告警采集。录制前查看[时间与诊断](docs/interfaces.md#飞控-imu-时间与诊断)。两种模式均保留飞控测量时间和原始比力。
+
 ## 定位、感知与规划接口
 
 `drone_localization`、`drone_perception` 和 `drone_planning` 目前只有 C++17 接口骨架，尚无可运行节点。上面的试跑不会发布 `/spr/vio/odometry`、`/spr/vio/status` 或局部轨迹。输入输出和接入进度见[接口草案](docs/interfaces.md#公共定位接口草案)。
