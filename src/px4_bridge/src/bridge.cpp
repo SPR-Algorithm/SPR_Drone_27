@@ -32,7 +32,8 @@ using DiagnosticStatus = diagnostic_msgs::msg::DiagnosticStatus;
 
 constexpr const char* kFixedParameters[] = {
     "sensor_topic", "timesync_topic", "imu_topic", "diagnostics_topic",
-    "imu_frame_id", "input_time_domain", "timestamp_source", "sync_min_samples",
+    "imu_frame_id", "input_time_domain", "timestamp_source", "sync_policy", "sync_min_samples",
+    "calibration_max_holdover_s",
     "sync_max_uncertainty_us", "sync_timeout_s", "sync_max_offset_step_us",
     "max_clock_step_s", "max_transport_age_s", "max_gap_s",
     "interpolation_max_gap_s", "min_rate_hz", "gyro_variance", "accel_variance",
@@ -66,14 +67,17 @@ BridgeConfig readConfig(rclcpp::Node& node) {
       "input_time_domain", "agent_synced");
   const auto timestamp_source = node.declare_parameter<std::string>(
       "timestamp_source", "integration_midpoint");
-  cfg.sync.min_samples = node.declare_parameter<int64_t>("sync_min_samples", 20);
+  cfg.sync.policy = node.declare_parameter<std::string>("sync_policy", cfg.sync.policy);
+  cfg.sync.min_samples = node.declare_parameter<int64_t>("sync_min_samples", cfg.sync.min_samples);
   cfg.sync.max_uncertainty_us = node.declare_parameter<double>(
-      "sync_max_uncertainty_us", 1000.0);
-  cfg.sync.timeout_s = node.declare_parameter<double>("sync_timeout_s", 2.5);
+      "sync_max_uncertainty_us", cfg.sync.max_uncertainty_us);
+  cfg.sync.timeout_s = node.declare_parameter<double>("sync_timeout_s", cfg.sync.timeout_s);
+  cfg.sync.calibration_max_holdover_s = node.declare_parameter<double>(
+      "calibration_max_holdover_s", cfg.sync.calibration_max_holdover_s);
   cfg.sync.max_offset_step_us = node.declare_parameter<double>(
-      "sync_max_offset_step_us", 1000.0);
-  cfg.sync.max_clock_step_s = node.declare_parameter<double>("max_clock_step_s", 0.01);
-  cfg.sync.max_transport_age_s = node.declare_parameter<double>("max_transport_age_s", 0.2);
+      "sync_max_offset_step_us", cfg.sync.max_offset_step_us);
+  cfg.sync.max_clock_step_s = node.declare_parameter<double>("max_clock_step_s", cfg.sync.max_clock_step_s);
+  cfg.sync.max_transport_age_s = node.declare_parameter<double>("max_transport_age_s", cfg.sync.max_transport_age_s);
   cfg.max_gap_s = node.declare_parameter<double>("max_gap_s", 0.1);
   cfg.interpolation_max_gap_s = node.declare_parameter<double>(
       "interpolation_max_gap_s", 0.02);
@@ -133,11 +137,11 @@ void addValue(DiagnosticStatus& status, const char* key, const T& value) {
   status.values.push_back(std::move(entry));
 }
 
-bool breaksContinuity(const std::string& reason) {
+bool timestampBreak(const std::string& reason) {
   return reason == "imu_timestamp_nonmonotonic" ||
-         reason == "imu_calibration_changed" || reason == "imu_sample_gap" ||
+         reason == "imu_sample_gap" || reason == "imu_wrong_time_domain_or_stale" ||
          reason == "accel_timestamp_nonmonotonic" ||
-         reason == "imu_output_nonmonotonic" || reason == "imu_pending_queue_overflow" ||
+         reason == "imu_output_nonmonotonic" ||
          reason == "imu_timestamp_out_of_range" || reason == "imu_stamp_out_of_range";
 }
 
@@ -153,11 +157,10 @@ class Px4ImuBridge final : public rclcpp::Node {
         segment_(sync_.state().segment), window_start_ns_(monotonicNs()) {
     // This live bridge has one executor thread. The IMU and time callbacks must
     // share the same ordered state; additional callback threads add no benefit.
-    const auto sensor_qos = rclcpp::QoS(rclcpp::KeepLast(100)).best_effort().durability_volatile();
-    const auto diagnostic_qos = rclcpp::QoS(rclcpp::KeepLast(5)).best_effort().durability_volatile();
+    const auto sensor_qos = rclcpp::SensorDataQoS().keep_last(100);
     imu_publisher_ = create_publisher<sensor_msgs::msg::Imu>(config_.imu_topic, sensor_qos);
     diagnostic_publisher_ = create_publisher<diagnostic_msgs::msg::DiagnosticArray>(
-        config_.diagnostics_topic, diagnostic_qos);
+        config_.diagnostics_topic, rclcpp::SensorDataQoS());
     sensor_subscription_ = create_subscription<SensorCombined>(
         config_.sensor_topic, sensor_qos,
         [this](SensorCombined::ConstSharedPtr message) { sensorCallback(*message); });
@@ -190,24 +193,31 @@ class Px4ImuBridge final : public rclcpp::Node {
     max_gap_ns_ = std::llround(config_.max_gap_s * 1e9);
     RCLCPP_INFO(get_logger(),
                 "Read-only SensorCombined bridge: FRD -> %s FLU; agent-synced timestamps, "
-                "integration midpoints; waiting for DDS timesync quality gate",
-                config_.imu_frame_id.c_str());
+                "integration midpoints; sync_policy=%s",
+                config_.imu_frame_id.c_str(), config_.sync.policy.c_str());
   }
 
  private:
+  void recordDrop(const std::string& reason, uint64_t count = 1) {
+    last_rejection_ = reason;
+    drops_[reason] += count;
+    dropped_count_ += count;
+  }
+
   void applySegmentChange() {
     if (segment_ == sync_.state().segment) {
       return;
     }
     segment_ = sync_.state().segment;
+    // add() can clear its own queues on a discontinuity. Each input gyro
+    // that was neither published nor explicitly dropped was still pending.
+    const auto pending = received_count_ - output_count_ - dropped_count_;
+    if (pending > 0) {
+      recordDrop("pending_on_reset", pending);
+    }
     assembler_.reset();
-    last_output_ns_.reset();
+    // Keep the last published stamp across segments and rates across resets.
     last_output_mono_ns_.reset();
-    window_input_count_ = 0;
-    window_output_count_ = 0;
-    input_rate_hz_ = 0.0;
-    rate_hz_ = 0.0;
-    window_start_ns_ = monotonicNs();
     if (last_event_ != sync_.state().reason) {
       last_event_ = sync_.state().reason;
       RCLCPP_WARN(get_logger(), "IMU continuity event: %s; segment=%llu",
@@ -221,10 +231,20 @@ class Px4ImuBridge final : public rclcpp::Node {
     const int64_t mono_ns = monotonicNs();
     sync_.observe(status, ros_ns, mono_ns);
     applySegmentChange();
-    if (sync_.state().ready && last_event_ != "synchronized") {
-      last_event_ = "synchronized";
-      RCLCPP_INFO(get_logger(), "DDS timesync ready; segment=%llu",
-                  static_cast<unsigned long long>(segment_));
+    reportSyncTransition();
+  }
+
+  void reportSyncTransition() {
+    const auto& state = sync_.state();
+    const char* event = state.ready ? "synchronized" : "calibration_only";
+    if (state.publish_allowed && last_event_ != event) {
+      last_event_ = event;
+      if (state.ready) {
+        RCLCPP_INFO(get_logger(), "DDS timesync passed strict checks");
+      } else {
+        RCLCPP_WARN(get_logger(), "Calibration capture only, strict sync unavailable (%s)",
+                    state.reason.c_str());
+      }
       publishDiagnostics(false);
     }
   }
@@ -232,16 +252,30 @@ class Px4ImuBridge final : public rclcpp::Node {
   void sensorCallback(const SensorCombined& message) {
     const int64_t ros_ns = now().nanoseconds();
     const int64_t mono_ns = monotonicNs();
+    checkImuTimeout(mono_ns);
     last_input_mono_ns_ = mono_ns;
     // Fixed-size message snapshot; diagnostic strings are built only at 1 Hz
     // and continuity transitions, rather than for every received IMU sample.
     last_input_ = message;
     ++received_count_;
     ++window_input_count_;
+    if (!sync_.state().publish_allowed) {
+      recordDrop(sync_.state().reason);
+      return;
+    }
     try {
-      sync_.validateSample(ImuAssembler::gyroMidpointNs(message), ros_ns, mono_ns);
-      applySegmentChange();
-      for (const auto& sample : assembler_.add(message)) {
+      const auto midpoint_ns = ImuAssembler::gyroMidpointNs(message);
+      sync_.validateSample(midpoint_ns, ros_ns, mono_ns);
+      sample_age_us_ = static_cast<double>(ros_ns - midpoint_ns) / 1000.0;
+      const auto before = assembler_.droppedUnbracketed();
+      const auto samples = assembler_.add(message);
+      if (assembler_.droppedUnbracketed() > before) {
+        recordDrop("unbracketed", assembler_.droppedUnbracketed() - before);
+      }
+      for (const auto& sample : samples) {
+        if (last_output_ns_ && sample.timestamp_ns <= *last_output_ns_) {
+          throw SampleRejected("imu_output_nonmonotonic");
+        }
         const int64_t seconds = sample.timestamp_ns / 1'000'000'000;
         if (seconds > std::numeric_limits<int32_t>::max()) {
           throw SampleRejected("imu_stamp_out_of_range");
@@ -257,23 +291,32 @@ class Px4ImuBridge final : public rclcpp::Node {
         imu_publisher_->publish(output_);
         ++output_count_;
         ++window_output_count_;
+        if (last_output_ns_) {
+          max_stamp_gap_ns_ = std::max(max_stamp_gap_ns_, sample.timestamp_ns - *last_output_ns_);
+        }
         last_output_ns_ = sample.timestamp_ns;
         last_output_mono_ns_ = mono_ns;
       }
     } catch (const SampleRejected& error) {
-      last_rejection_ = error.what();
-      ++drops_[last_rejection_];
-      if (breaksContinuity(last_rejection_)) {
+      recordDrop(error.what());
+      const bool time_break = timestampBreak(last_rejection_);
+      if (time_break || last_rejection_ == "imu_sensor_skew_exceeded" ||
+          last_rejection_ == "accelerometer_relative_timestamp_invalid" ||
+          last_rejection_ == "imu_invalid_integration_interval" ||
+          last_rejection_ == "imu_integration_interval_too_long") {
+        ++timestamp_anomaly_count_;
+      }
+      if (segment_ == sync_.state().segment &&
+          (time_break || last_rejection_ == "imu_calibration_changed" ||
+           last_rejection_ == "imu_pending_queue_overflow")) {
         sync_.reset(last_rejection_);
       }
       applySegmentChange();
     }
+    reportSyncTransition();
   }
 
-  void watchdog() {
-    const int64_t ros_ns = now().nanoseconds();
-    const int64_t mono_ns = monotonicNs();
-    sync_.tick(ros_ns, mono_ns);
+  void checkImuTimeout(int64_t mono_ns) {
     if (last_input_mono_ns_ && mono_ns - *last_input_mono_ns_ > max_gap_ns_) {
       last_input_mono_ns_.reset();
       sync_.reset("imu_link_timeout");
@@ -282,6 +325,13 @@ class Px4ImuBridge final : public rclcpp::Node {
       sync_.reset("imu_output_timeout");
     }
     applySegmentChange();
+  }
+
+  void watchdog() {
+    const int64_t ros_ns = now().nanoseconds();
+    const int64_t mono_ns = monotonicNs();
+    sync_.tick(ros_ns, mono_ns);
+    checkImuTimeout(mono_ns);
   }
 
   void publishDiagnostics(bool update_rate = true) {
@@ -298,15 +348,18 @@ class Px4ImuBridge final : public rclcpp::Node {
     DiagnosticStatus status;
     status.name = "px4_bridge/imu";
     status.hardware_id = "px4_sensor_combined";
-    if (!state.ready || !last_input_mono_ns_) {
+    if (!state.publish_allowed || !last_input_mono_ns_) {
       status.level = DiagnosticStatus::ERROR;
-      status.message = !state.ready ? state.reason : "waiting_for_imu";
+      status.message = !state.publish_allowed ? state.reason : "waiting_for_imu";
     } else if (!last_output_mono_ns_) {
       status.level = DiagnosticStatus::ERROR;
       status.message = "waiting_for_valid_imu";
     } else if (mono_ns - *last_output_mono_ns_ > max_gap_ns_) {
       status.level = DiagnosticStatus::ERROR;
       status.message = "imu_output_timeout";
+    } else if (!state.ready) {
+      status.level = DiagnosticStatus::WARN;
+      status.message = "calibration_only";
     } else if (rate_hz_ < config_.min_rate_hz) {
       status.level = DiagnosticStatus::WARN;
       status.message = "imu_rate_below_target";
@@ -314,17 +367,26 @@ class Px4ImuBridge final : public rclcpp::Node {
       status.level = DiagnosticStatus::OK;
       status.message = "synchronized";
     }
-    status.values.reserve(40 + drops_.size());
+    status.values.reserve(56 + drops_.size());
     addValue(status, "event_type", last_event_);
     addValue(status, "segment_id", segment_);
+    addValue(status, "sync_policy", config_.sync.policy);
+    addValue(status, "sync_state", state.reason);
+    addValue(status, "publish_allowed", state.publish_allowed);
     addValue(status, "sync_ready", state.ready);
     addValue(status, "sync_samples", state.samples);
+    addValue(status, "sync_quality_samples", state.quality_samples);
     addValue(status, "estimated_offset_us", state.estimated_offset_us);
     const std::optional<int64_t> host_minus_px4 = state.estimated_offset_us
         ? std::optional<int64_t>(-*state.estimated_offset_us) : std::nullopt;
     addValue(status, "host_minus_px4_offset_us", host_minus_px4);
     addValue(status, "delta_host_minus_px4_offset_us", state.delta_offset_us);
+    addValue(status, "offset_step_us", state.offset_step_us);
+    addValue(status, "offset_residual_us", state.offset_residual_us);
     addValue(status, "round_trip_time_us", state.round_trip_time_us);
+    addValue(status, "high_rtt_count", state.high_rtt_count);
+    addValue(status, "sync_over_budget_count", state.over_budget_count);
+    addValue(status, "future_sample_count", state.future_sample_count);
     addValue(status, "sync_uncertainty_us", state.uncertainty_us);
     addValue(status, "sync_budget_us", config_.sync.max_uncertainty_us);
     addValue(status, "sync_protocol", "uxrce_dds_timesync_status");
@@ -342,12 +404,16 @@ class Px4ImuBridge final : public rclcpp::Node {
     addValue(status, "input_rate_hz", input_rate_hz_);
     addValue(status, "received_count", received_count_);
     addValue(status, "output_count", output_count_);
+    addValue(status, "dropped_count", dropped_count_);
+    addValue(status, "pending_gyros", static_cast<uint64_t>(assembler_.pendingGyros()));
+    addValue(status, "max_stamp_gap_ns", max_stamp_gap_ns_);
+    addValue(status, "timestamp_anomaly_count", timestamp_anomaly_count_);
+    addValue(status, "sample_age_us", sample_age_us_);
     addValue(status, "last_sample_ns", last_output_ns_);
     const std::optional<double> output_age_s = last_output_mono_ns_
         ? std::optional<double>(static_cast<double>(mono_ns - *last_output_mono_ns_) / 1e9) : std::nullopt;
     addValue(status, "last_output_age_s", output_age_s);
     addValue(status, "last_rejection", last_rejection_);
-    addValue(status, "dropped_unbracketed", assembler_.droppedUnbracketed());
     addValue(status, "px4_msgs_revision", kPx4MsgsRevision);
     if (last_input_) {
       addValue(status, "last_input_timestamp_us", last_input_->timestamp);
@@ -380,12 +446,16 @@ class Px4ImuBridge final : public rclcpp::Node {
   std::optional<int64_t> last_output_mono_ns_;
   uint64_t received_count_ = 0;
   uint64_t output_count_ = 0;
+  uint64_t dropped_count_ = 0;
+  uint64_t timestamp_anomaly_count_ = 0;
+  int64_t max_stamp_gap_ns_ = 0;
+  std::optional<double> sample_age_us_;
   uint64_t window_input_count_ = 0;
   uint64_t window_output_count_ = 0;
   int64_t window_start_ns_;
   double input_rate_hz_ = 0.0;
   double rate_hz_ = 0.0;
-  std::map<std::string, uint64_t> drops_;
+  std::map<std::string, uint64_t> drops_{{"unbracketed", 0}};
   std::string last_rejection_;
   std::string last_event_ = "waiting_for_dds_timesync";
   sensor_msgs::msg::Imu output_;

@@ -68,7 +68,7 @@ def spin_until(executor, predicate, timeout=3.0, pump=None):
 class BridgeProbe:
     """Subprocess plus a rclpy publisher/subscriber probe; no bridge private APIs."""
 
-    def __init__(self, executable, domain_id):
+    def __init__(self, executable, domain_id, policy=None):
         self.context = Context()
         rclpy.init(args=[], context=self.context, domain_id=domain_id)
         self.node = Node('bridge_transport_probe', context=self.context)
@@ -96,6 +96,8 @@ class BridgeProbe:
             DiagnosticArray, self.topic_map['diagnostics_topic'], self.diagnostics.append, qos)
         self.parameters = AsyncParameterClient(self.node, '/' + self.node_name)
         command = [executable, '--ros-args', '-r', '__node:=' + self.node_name]
+        if policy:
+            command.extend(['-p', f'sync_policy:={policy}'])
         for name, value in self.topic_map.items():
             command.extend(['-p', f'{name}:={value}'])
         # Only this isolated test process uses these limits. The production
@@ -205,12 +207,12 @@ class BridgeProbe:
 
 
 @pytest.fixture
-def ros_pair(monkeypatch):
+def ros_pair(monkeypatch, request):
     # Use a non-default domain and exclusively private topics. Localhost-only
     # discovery also prevents these synthetic messages from reaching devices.
     domain_id = 180 + os.getpid() % 40
     monkeypatch.setenv('ROS_LOCALHOST_ONLY', '1')
-    probe = BridgeProbe(bridge_executable(), domain_id)
+    probe = BridgeProbe(bridge_executable(), domain_id, getattr(request, 'param', None))
     try:
         probe.ready()
         yield probe
@@ -256,6 +258,36 @@ def test_real_messages_transport_and_fails_closed_after_bad_sync(ros_pair):
         lambda _, values: int(values['received_count']) == 3)
     assert int(values['output_count']) == 1
     assert probe.samples == [result]
+
+
+@pytest.mark.parametrize('ros_pair', ['calibration'], indirect=True)
+def test_calibration_warns_without_flushing_and_stops_on_rollback(ros_pair):
+    probe = ros_pair
+    probe.publish_sync(rtt=6000)
+    probe.publish_sync(rtt=6000)
+    _, initial = probe.wait_diagnostic(lambda _, v: is_true(v['publish_allowed']))
+    assert not is_true(initial['sync_ready'])
+    # Keep the pending gyro across the high-RTT observation.
+    stamp = probe.publish_sensor(accelerometer_timestamp_relative=-1000)
+    probe.publish_sync(rtt=14000)
+    probe.publish_sensor(stamp + 5000, accelerometer_timestamp_relative=-1000)
+    probe.wait_samples(1)
+    status, values = probe.wait_diagnostic(lambda _, v: int(v['output_count']) == 1)
+    assert status.level == DiagnosticStatus.WARN and status.message == 'calibration_only'
+    assert values['sync_policy'] == 'calibration' and not is_true(values['sync_ready'])
+    assert values['segment_id'] == initial['segment_id']
+    assert int(values['high_rtt_count']) == 1 and int(values['sync_over_budget_count']) == 3
+    assert int(values['pending_gyros']) == 1 and int(values['dropped_count']) == 0
+    # A fresh pair avoids testing the arrival-age limit instead of rollback.
+    stamp = probe.publish_sensor(accelerometer_timestamp_relative=-1000)
+    probe.publish_sensor(stamp)
+    status, values = probe.wait_diagnostic(lambda _, v: int(v['received_count']) == 4)
+    assert status.level == DiagnosticStatus.ERROR and not is_true(values['publish_allowed'])
+    assert int(values['timestamp_anomaly_count']) == 1
+    assert int(values['dropped_count']) + int(values['output_count']) == 4
+    assert int(values['dropped_pending_on_reset']) == 1
+    assert int(values['dropped_imu_timestamp_nonmonotonic']) == 1
+    assert int(values['pending_gyros']) == 0
 
 
 def test_real_messages_reconnection_requires_new_time_segment(ros_pair):
@@ -340,6 +372,7 @@ def test_invalid_continuous_input_ends_segment_after_output_timeout(ros_pair):
 def test_continuity_parameters_cannot_change_during_a_run(ros_pair):
     probe = ros_pair
     for name, value in [('max_gap_s', 0.2), ('sensor_topic', '/unused'),
+                        ('sync_policy', 'calibration'), ('calibration_max_holdover_s', 3.0),
                         ('use_sim_time', True)]:
         future = probe.parameters.set_parameters([Parameter(name, value=value)])
         assert spin_until(probe.executor, future.done)

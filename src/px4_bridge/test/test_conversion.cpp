@@ -191,6 +191,12 @@ void testExplicitUncertaintyBudget() {
   message.round_trip_time = 3000;
   check(!gate.observe(message, (kEpochUs + 3000) * 1000, 3000000), "budget overrun accepted");
   check(gate.state().reason == "timesync_uncertainty_exceeded", "uncertainty overrun reason");
+  message.timestamp += 1000;
+  message.remote_timestamp = message.timestamp;
+  message.estimated_offset += 50;
+  check(!gate.observe(message, (kEpochUs + 4000) * 1000, 4000000) &&
+        gate.state().offset_step_us == 50 && gate.state().round_trip_time_us == 3000 &&
+        gate.state().samples == 0, "strict rejection lost offset diagnostics or kept warmup");
   for (double invalid : {0.0, -1.0, std::numeric_limits<double>::quiet_NaN(),
                          std::numeric_limits<double>::infinity()}) {
     TimeSyncConfig config;
@@ -200,6 +206,73 @@ void testExplicitUncertaintyBudget() {
   TimeSyncConfig config;
   config.min_samples = 0;
   expectInvalidArgument([&config] { TimeSyncGate rejected(config); });
+  config.min_samples = 1;
+  config.policy = "permissive";
+  expectInvalidArgument([&config] { TimeSyncGate rejected(config); });
+}
+
+void testCalibrationQualityAndRecovery() {
+  TimeSyncConfig config;
+  config.policy = "calibration";
+  config.min_samples = 2;
+  TimeSyncGate gate(config);
+  const auto segment = gate.state().segment;
+  auto feed = [&](int64_t dt_us, uint32_t rtt) {
+    auto packet = status(kEpochUs + dt_us);
+    packet.round_trip_time = rtt;
+    return gate.observe(packet, (kEpochUs + dt_us) * 1000, dt_us * 1000);
+  };
+  check(!feed(0, 6000), "domain warmup bypassed");
+  check(feed(10000, 6000) && !gate.state().ready, "capture must not imply strict quality");
+  check(feed(20000, 10000) && gate.state().segment == segment, "high RTT broke capture");
+  check(gate.state().over_budget_count == 3 && gate.state().high_rtt_count == 1,
+        "wrong quality counters");
+  check(feed(30000, 400) && !gate.state().ready, "premature quality recovery");
+  check(feed(40000, 400) && gate.state().ready, "strict quality did not recover");
+  const int64_t now = (kEpochUs + 40000) * 1000;
+  const auto ahead = now + 2000000;
+  check(gate.validateSample(ahead, now, 40000000) == ahead && !gate.state().ready &&
+        gate.state().publish_allowed && gate.state().future_sample_count == 1,
+        "calibration must preserve the lead and withdraw strict readiness");
+  expectRejected([&] { gate.validateSample(now + 11000000, now, 40000000); }, "wrong_time_domain");
+  check(!gate.state().publish_allowed && gate.state().segment > segment, "unbounded future stamp");
+  auto strict = readyGate();
+  expectRejected([&] { strict.validateSample(ahead, now, 40000000); }, "wrong_time_domain");
+}
+
+void testCalibrationStillRejectsBrokenClocks() {
+  TimeSyncConfig config;
+  config.policy = "calibration";
+  config.min_samples = 1;
+  config.calibration_max_holdover_s = 1.5;
+  TimeSyncGate gate(config);
+  const auto epoch = kEpochUs * 1000;
+  check(gate.observe(status(), epoch, 0), "initial DDS observation rejected");
+  auto high = status(kEpochUs + 1000000);
+  high.round_trip_time = 15000;
+  check(gate.observe(high, epoch + 1000000000, 1000000000), "transient high RTT rejected");
+  check(!gate.tick(epoch + 1600000000, 1600000000) &&
+        gate.state().reason == "timesync_filter_stale", "high RTT kept filter alive");
+  check(!gate.observe(high, epoch + 1600000000, 1600000000), "stale status accepted");
+  check(!gate.observe(status(kEpochUs + 2600000), epoch + 2600000000, 1600000001) &&
+        gate.state().reason == "host_clock_jump", "clock step immediately rearmed the gate");
+
+  using Mutation = std::function<void(TimesyncStatus &)>;
+  for (const auto &mutate : std::vector<Mutation>{
+      [](auto &m) { m.source_protocol = TimesyncStatus::SOURCE_PROTOCOL_MAVLINK; },
+      [](auto &m) { m.remote_timestamp = kEpochUs; },
+      [](auto &m) { m.estimated_offset = 0; },
+      [](auto &m) { m.estimated_offset += 2000; },
+      [](auto &m) { m.estimated_offset -= 500000; },
+      [](auto &m) { m.observed_offset += 100000; }}) {
+    TimeSyncGate candidate(config);
+    check(candidate.observe(status(), epoch, 0), "missing initial sync");
+    auto packet = status(kEpochUs + 5000);
+    packet.round_trip_time = 12000;
+    mutate(packet);
+    check(!candidate.observe(packet, epoch + 5000000, 5000000) &&
+          !candidate.state().publish_allowed, "quality warning masked hard failure");
+  }
 }
 
 void testMidpointKeepsNanosecondPrecision() {
@@ -256,6 +329,8 @@ void testContinuityBreakClearsInterpolation() {
   const std::vector<std::pair<Mutation, std::string>> cases{
     {[](auto &message) { message.timestamp = kEpochUs + 101000; }, "imu_sample_gap"},
     {[](auto &message) { message.timestamp = kEpochUs; }, "imu_timestamp_nonmonotonic"},
+    {[](auto &message) { message.timestamp = kEpochUs - 1; message.gyro_integral_dt = 4000; },
+      "imu_timestamp_nonmonotonic"},
     {[](auto &message) { message.gyro_calibration_count = 1; }, "imu_calibration_changed"},
   };
   for (const auto &entry : cases) {
@@ -306,6 +381,8 @@ int main() {
     {"duplicate synchronization and PX4 restart", testDuplicateStatusAndPx4Restart},
     {"boot time rejection", testBootTimeDoesNotBecomeReceiveTime},
     {"explicit uncertainty budget", testExplicitUncertaintyBudget},
+    {"calibration quality and recovery", testCalibrationQualityAndRecovery},
+    {"calibration clock failures", testCalibrationStillRejectsBrokenClocks},
     {"nanosecond integration midpoint", testMidpointKeepsNanosecondPrecision},
     {"acceleration interpolation", testAccelerationInterpolationWithoutExtrapolation},
     {"unusable measurement rejection", testUnusableMeasurementsRejected},

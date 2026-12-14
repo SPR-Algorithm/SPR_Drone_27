@@ -35,18 +35,29 @@ struct TimeSyncConfig {
   double max_offset_step_us = 1000.0;
   double max_clock_step_s = 0.01;
   double max_transport_age_s = 0.2;
+  std::string policy = "strict";
+  double calibration_max_holdover_s = 10.0;
 };
 
 struct TimeSyncState {
   uint64_t segment = 0;
   int64_t samples = 0;
+  int64_t quality_samples = 0;
+  // ready always means strict quality. Only calibration may publish without it.
   bool ready = false;
+  bool publish_allowed = false;
   std::string reason;
-  std::optional<int64_t> estimated_offset_us;
   std::optional<int64_t> delta_offset_us;
+  std::optional<int64_t> last_status_stamp_us;
+  // Latest DDS observation and lifetime counters survive segment resets.
+  std::optional<int64_t> estimated_offset_us;
+  std::optional<int64_t> offset_step_us;
+  std::optional<int64_t> offset_residual_us;
   std::optional<int64_t> round_trip_time_us;
   std::optional<double> uncertainty_us;
-  std::optional<int64_t> last_status_stamp_us;
+  uint64_t high_rtt_count = 0;
+  uint64_t over_budget_count = 0;
+  uint64_t future_sample_count = 0;
 };
 
 // PX4 DDS already maps sample timestamps to agent time. Observe the opposite-
@@ -58,20 +69,26 @@ public:
   explicit TimeSyncGate(const TimeSyncConfig &config = {});
   const TimeSyncState &state() const;
   void reset(std::string reason);
+  // Both return permission to publish. A hard failure ends the segment.
   bool tick(int64_t ros_ns, int64_t mono_ns);
   bool observe(const px4_msgs::msg::TimesyncStatus &status,
                int64_t ros_ns, int64_t mono_ns);
+  // Returns the unchanged gyro midpoint or throws SampleRejected.
   int64_t validateSample(int64_t stamp_ns, int64_t ros_ns, int64_t mono_ns);
 
 private:
   TimeSyncConfig config_;
   int64_t timeout_ns_;
+  int64_t holdover_ns_;
   int64_t max_clock_step_ns_;
   int64_t max_age_ns_;
+  int64_t mapped_lead_ns_ = 0;
   TimeSyncState state_;
   std::optional<int64_t> last_ros_ns_;
   std::optional<int64_t> last_mono_ns_;
   std::optional<int64_t> last_status_mono_ns_;
+  std::optional<int64_t> last_filter_candidate_ns_;
+  std::optional<int64_t> last_remote_ns_;
   std::optional<int64_t> last_boot_stamp_us_;
   std::optional<int64_t> initial_offset_us_;
 };
@@ -103,6 +120,7 @@ private:
   std::deque<TimedVector> accels_;
   std::deque<TimedVector> gyros_;
   std::optional<int64_t> last_input_ns_;
+  std::optional<uint64_t> last_endpoint_us_;
   std::optional<int64_t> last_output_ns_;
   std::optional<std::pair<uint8_t, uint8_t>> calibration_counts_;
   uint64_t dropped_unbracketed_ = 0;

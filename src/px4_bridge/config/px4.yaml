@@ -10,12 +10,20 @@ px4_bridge:
     # Live capture expects PX4 UXRCE_DDS_SYNCT=1 and the Agent on the ROS host.
     input_time_domain: agent_synced
     timestamp_source: integration_midpoint
+    # strict requires consecutive in-budget observations. calibration permits
+    # bench recording with WARN after the same DDS time-domain warmup.
+    sync_policy: strict
     sync_min_samples: 20
     # Observable DDS budget (RTT/2 plus offset residual), in microseconds.
     sync_max_uncertainty_us: 1000.0
     sync_timeout_s: 2.5
+    # Calibration only: maximum seconds without an observation eligible for
+    # PX4 v1.16's offset filter. High-RTT retries can arrive in bursts.
+    calibration_max_holdover_s: 10.0
     sync_max_offset_step_us: 1000.0
+    # ROS vs steady-clock step limit and calibration lead check slack (s).
     max_clock_step_s: 0.01
+    # Absolute time-domain bound for mapped stamps vs ROS receipt (s).
     max_transport_age_s: 0.2
     max_gap_s: 0.1
     interpolation_max_gap_s: 0.02
