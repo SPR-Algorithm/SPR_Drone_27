@@ -14,7 +14,7 @@ from launch_ros.substitutions import FindPackageShare
 def generate_launch_description():
     bringup = FindPackageShare("drone_bringup")
     start_bridge = LaunchConfiguration("start_px4_bridge")
-    config = PathJoinSubstitution([bringup, "config", "vio-d435i-px4-2026-12-14.yaml"])
+    config = PathJoinSubstitution([bringup, "config", "vio-d435i-px4-2026-12-23.yaml"])
     bridge_config = PathJoinSubstitution([FindPackageShare("px4_bridge"), "config", "px4.yaml"])
 
     # Reuse the estimator and RViz without starting the 60 Hz internal-IMU driver.

@@ -3,7 +3,7 @@
 # 2026-12-14 | D435i 双目红外 848x480 @ 30 Hz + MicoAir H743 V2 / PX4 1.16.0
 # 来源：d435i-kalibr/data/px4-motion02-trim-result/{data-imu,data-camchain-imucam}.yaml
 # 离线试跑配置。使用 vio.launch.py 的 config_path 加载，回放时设置 start_camera:=false。
-# 该次录制的相对时差约每分钟增加 7.3 ms。此处保留 Kalibr 固定值，未补偿漂移。
+# 该次录制的相对时差约每分钟增加 7.3 ms。以 Kalibr 时差为初值，启用在线时差估计。
 # 使用其他录制或更换安装位置后，需复核同步及外参。
 verbosity: "INFO"
 
@@ -14,7 +14,7 @@ max_cameras: 2
 
 calib_cam_extrinsics: false
 calib_cam_intrinsics: false
-calib_cam_timeoffset: false
+calib_cam_timeoffset: true
 calib_imu_intrinsics: false
 calib_imu_g_sensitivity: false
 
@@ -30,12 +30,12 @@ feat_rep_msckf: "GLOBAL_3D"
 feat_rep_slam: "ANCHORED_MSCKF_INVERSE_DEPTH"
 feat_rep_aruco: "ANCHORED_MSCKF_INVERSE_DEPTH"
 
-try_zupt: false
+try_zupt: true
 zupt_chi2_multipler: 0
 zupt_max_velocity: 0.1
 zupt_noise_multiplier: 10
 zupt_max_disparity: 0.5
-zupt_only_at_beginning: false
+zupt_only_at_beginning: true
 
 init_window_time: 2.0
 init_imu_thresh: 1.5
@@ -56,8 +56,8 @@ init_dyn_inflation_bg: 10
 init_dyn_inflation_ba: 100
 init_dyn_min_rec_cond: 1e-12
 
-init_dyn_bias_g: [ 0.0, 0.0, 0.0 ]
-init_dyn_bias_a: [ 0.0, 0.0, 0.0 ]
+init_dyn_bias_g: [0.0, 0.0, 0.0]
+init_dyn_bias_a: [0.0, 0.0, 0.0]
 
 record_timing_information: false
 record_timing_filepath: "/tmp/traj_timing.txt"
@@ -74,7 +74,7 @@ grid_x: 5
 grid_y: 5
 min_px_dist: 15
 knn_ratio: 0.70
-track_frequency: 31.0  # Hz，略高于双目 30 Hz，避免因帧间隔抖动跳帧。
+track_frequency: 31.0 # Hz，略高于双目 30 Hz，避免因帧间隔抖动跳帧。
 downsample_cameras: false
 num_opencv_threads: 4
 histogram_method: "HISTOGRAM"
@@ -101,21 +101,21 @@ relative_config_imucam: "vio-d435i-px4-2026-12-14.yaml"
 imu0:
   model: calibrated
   rostopic: /spr/imu
-  update_rate: 196.56  # Hz
-  accelerometer_noise_density: 0.00225553  # m/s^2/sqrt(Hz)
-  accelerometer_random_walk: 0.00019955  # m/s^3/sqrt(Hz)
-  gyroscope_noise_density: 0.00024435  # rad/s/sqrt(Hz)
-  gyroscope_random_walk: 1.971e-05  # rad/s^2/sqrt(Hz)
+  update_rate: 196.56 # Hz
+  accelerometer_noise_density: 0.00225553 # m/s^2/sqrt(Hz)
+  accelerometer_random_walk: 0.00019955 # m/s^3/sqrt(Hz)
+  gyroscope_noise_density: 0.00024435 # rad/s/sqrt(Hz)
+  gyroscope_random_walk: 1.971e-05 # rad/s^2/sqrt(Hz)
   # 对已校正的飞控 IMU 数据不再施加额外内参、轴旋转或重力敏感度修正。
-  Tw: [[1,0,0], [0,1,0], [0,0,1]]
-  Ta: [[1,0,0], [0,1,0], [0,0,1]]
-  R_IMUtoACC: [[1,0,0], [0,1,0], [0,0,1]]
-  R_IMUtoGYRO: [[1,0,0], [0,1,0], [0,0,1]]
-  Tg: [[0,0,0], [0,0,0], [0,0,0]]
+  Tw: [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+  Ta: [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+  R_IMUtoACC: [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+  R_IMUtoGYRO: [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+  Tg: [[0, 0, 0], [0, 0, 0], [0, 0, 0]]
 
 # T_cam_imu 将 imu_link 中的点变换到相机光学系（右、下、前），平移单位 m。
 # T_cn_cnm1 从左目到右目。t_imu = t_cam + timeshift_cam_imu，单位 s。
-# 当前 OpenVINS 双目共用 cam0 的 +8.524 ms，保留 cam1 标定值供核对。
+# 当前 OpenVINS 双目共用 cam0 的 +8.524 ms 初值，保留 cam1 标定值供核对。
 cam0:
   T_cam_imu:
     - [-0.0819501038736207, -0.9965640313964186, 0.012012984725753184, 0.023405751534890284]
