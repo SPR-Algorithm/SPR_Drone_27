@@ -62,9 +62,7 @@ ros2 launch drone_bringup vio_px4.launch.py rviz:=true
 
 ## 定位、感知与规划接口
 
-`drone_localization`、`drone_perception` 和 `drone_planning` 目前只有 C++17 接口骨架，尚无可运行节点。上面的试跑不会发布 `/spr/vio/odometry`、`/spr/vio/status` 或局部轨迹。输入输出和接入进度见[接口草案](docs/interfaces.md#公共定位接口草案)。
-
-在已加载 ROS 2 环境的仓库根目录执行以下命令，可连同依赖的 `drone_interfaces` 和 `drone_perception` 一起构建，并查看生成的消息定义。
+VIO 试跑输出原始里程计，公共定位接口尚未接入。[手动 Offboard 任务](docs/interfaces.md#手动切入-offboard-执行任务)支持在线建图、规划和单目标轨迹跟踪，实机未验证。规划需按上文导入 EGO 依赖。外部视觉写入默认关闭，回放时禁止开启。
 
 ```bash
 bash build_workspace.sh --packages-up-to drone_localization drone_planning

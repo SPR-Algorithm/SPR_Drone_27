@@ -7,3 +7,7 @@ repositories:
     type: git
     url: https://github.com/PX4/px4_msgs.git
     version: 392e831c1f659429ca83902e66820d7094591410  # v1.16.0
+  src/external/.ego-planner-swarm:
+    type: git
+    url: https://github.com/ZJU-FAST-Lab/ego-planner-swarm.git
+    version: 23a8d5a191711dd65633df689bd00f55d4dea8f9  # ros2_version

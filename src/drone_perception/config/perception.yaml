@@ -1,1 +1,17 @@
-# Reserved for drone_perception parameters. No runtime defaults yet.
+depth_cloud_node:
+  ros__parameters:
+    # Startup settings. Inclusive axial depth limits (m), zero is always invalid.
+    min_depth_m: 0.2
+    max_depth_m: 6.0
+    # Only for 16UC1. Verify the device scale before using real depth.
+    metres_per_unit: 0.001
+
+/spr/occupancy_node:
+  ros__parameters:
+    fixed_frame: odom
+    resolution_m: 0.10
+    slice_z_m: 0.25
+    # Sample every fourth row and column. Periods are in sensor time.
+    pixel_stride: 4
+    integration_period_s: 0.20
+    publish_period_s: 0.50

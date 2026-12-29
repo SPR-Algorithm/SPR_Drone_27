@@ -1,12 +1,22 @@
 <?xml version="1.0"?>
 <package format="3">
   <name>drone_bringup</name><version>0.1.0</version>
-  <description>RealSense D435i stereo and IMU launch for OpenVINS</description>
+  <description>RealSense, OpenVINS and manual PX4 Offboard tasks</description>
   <maintainer email="silverwolf@example.com">SilverWolf</maintainer><license>MIT</license>
   <buildtool_depend>ament_cmake</buildtool_depend>
+  <buildtool_depend>ament_cmake_python</buildtool_depend>
   <exec_depend>launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>
+  <exec_depend>drone_control</exec_depend>
+  <exec_depend>drone_perception</exec_depend>
+  <exec_depend>drone_planning</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
+  <exec_depend>ament_index_python</exec_depend>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>tf2_ros_py</exec_depend>
   <exec_depend>px4_bridge</exec_depend>
+  <exec_depend>px4_msgs</exec_depend>
   <exec_depend>ros2topic</exec_depend>
   <exec_depend>sensor_msgs</exec_depend>
   <exec_depend>realsense2_camera</exec_depend>
