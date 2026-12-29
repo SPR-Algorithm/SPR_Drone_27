@@ -1,1 +1,11 @@
-# Reserved for drone_planning parameters. No runtime defaults yet.
+ego_preview:
+  ros__parameters:
+    optimization/lambda_smooth: 1.0
+    optimization/lambda_collision: 2.0
+    optimization/lambda_feasibility: 0.1
+    optimization/lambda_fitness: 1.0
+    optimization/dist0: 0.4  # m, soft EGO penalty beyond inflated voxels
+    optimization/swarm_clearance: 0.5
+    optimization/max_vel: 1.5  # m/s
+    optimization/max_acc: 2.0  # m/s^2
+    optimization/order: 3
